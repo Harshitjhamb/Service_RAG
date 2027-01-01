@@ -9,6 +9,10 @@ from openai import AsyncOpenAI
 import tiktoken
 import json
 import hashlib
+import asyncio
+from collections import OrderedDict
+
+from retrieval import TreeIndex
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -29,6 +33,11 @@ STORAGE_SERVICE = os.getenv("STORAGE_SERVICE_URL", "http://storage-service:8005"
 CACHE_SERVICE = os.getenv("CACHE_SERVICE_URL", "http://cache-service:8006")
 SETTINGS_SERVICE = os.getenv("SETTINGS_SERVICE_URL", "http://settings-service:8007")
 
+# Retrieval limits
+OUTLINE_MAX_TOKENS = int(os.getenv("OUTLINE_MAX_TOKENS", "30000"))
+CONTEXT_MAX_TOKENS = int(os.getenv("CONTEXT_MAX_TOKENS", "60000"))
+MAX_BACKTRACKS = int(os.getenv("MAX_BACKTRACKS", "2"))  # 0 disables backtracking
+
 # Models
 class QueryRequest(BaseModel):
     question: str
@@ -46,41 +55,31 @@ class QueryResponse(BaseModel):
     relevant_nodes: List[str] = []
     thinking: str = ""
 
-# Helper functions from PageIndex approach
-def remove_fields(data, fields=['text']):
-    """Remove specified fields from nested dict/list structure"""
-    if isinstance(data, dict):
-        return {k: remove_fields(v, fields)
-                for k, v in data.items() if k not in fields}
-    elif isinstance(data, list):
-        return [remove_fields(item, fields) for item in data]
-    return data
+# Keyword indexes of recently queried trees, keyed by tree id. Trees are never edited in
+# place: regenerating one creates a new id.
+_index_cache: "OrderedDict[int, TreeIndex]" = OrderedDict()
+INDEX_CACHE_SIZE = 4
 
-def create_node_mapping(tree: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
-    """Create a flat mapping of node_id -> node data"""
-    node_map = {}
+async def get_tree_index(tree_record: Dict[str, Any]) -> TreeIndex:
+    """Build or reuse the keyword index for a stored tree"""
+    tree_id = tree_record.get("id")
+    index = _index_cache.get(tree_id)
+    if index is None:
+        index = await asyncio.to_thread(TreeIndex, tree_record["tree_data"])
+        _index_cache[tree_id] = index
+        while len(_index_cache) > INDEX_CACHE_SIZE:
+            _index_cache.popitem(last=False)
+    else:
+        _index_cache.move_to_end(tree_id)
+    return index
 
-    def traverse(node):
-        if isinstance(node, dict):
-            # If node has an ID, add to map
-            if 'node_id' in node:
-                node_map[node['node_id']] = node
-
-            # Recursively traverse children
-            if 'children' in node and isinstance(node['children'], list):
-                for child in node['children']:
-                    traverse(child)
-
-            # Also traverse other nested structures
-            for value in node.values():
-                if isinstance(value, (dict, list)):
-                    traverse(value)
-        elif isinstance(node, list):
-            for item in node:
-                traverse(item)
-
-    traverse(tree)
-    return node_map
+def parse_json_reply(reply: str) -> Dict[str, Any]:
+    """Parse a JSON object from an LLM reply, with or without a code fence"""
+    start, end = reply.find("{"), reply.rfind("}")
+    parsed = json.loads(reply[start:end + 1])
+    if not isinstance(parsed, dict):
+        raise ValueError("Reply is not a JSON object")
+    return parsed
 
 def count_tokens(text: str, model: str = "gpt-4o-2024-11-20") -> int:
     """Count tokens in text"""
@@ -114,10 +113,9 @@ def calculate_cost(tokens: int, model: str) -> float:
 
     return round(cost, 6)
 
-def generate_cache_key(question: str, document_id: int) -> str:
-    """Generate cache key from question and document ID"""
-    content = f"{question}:{document_id}"
-    return hashlib.md5(content.encode()).hexdigest()
+def generate_cache_key(*parts: Any) -> str:
+    """Generate cache key from everything that affects the answer"""
+    return hashlib.md5(json.dumps(parts).encode()).hexdigest()
 
 async def call_llm(prompt: str, api_key: str, model: str, temperature: float = 0.3, max_tokens: int = 3000) -> tuple[str, int]:
     """Call OpenAI LLM and return response with token count"""
@@ -216,11 +214,11 @@ async def check_cache(cache_key: str) -> Optional[Dict[str, Any]]:
     """Check if query result is cached"""
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
-            response = await client.get(f"{CACHE_SERVICE}/cache", params={"key": cache_key})
-            if response.status_code == 200:
-                data = response.json()
-                if data.get("found"):
-                    return data.get("value")
+            response = await client.get(f"{CACHE_SERVICE}/cache/{cache_key}")
+            response.raise_for_status()
+            data = response.json()
+            if data.get("found"):
+                return data.get("value")
     except Exception as e:
         logger.warning(f"Cache check failed: {e}")
     return None
@@ -229,40 +227,52 @@ async def store_in_cache(cache_key: str, value: Dict[str, Any], ttl: int = 86400
     """Store query result in cache"""
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
-            await client.post(
+            response = await client.post(
                 f"{CACHE_SERVICE}/cache",
-                json={"key": cache_key, "value": value, "ttl": ttl}
+                json={"key": cache_key, "value": value, "ttl_seconds": ttl}
             )
+            response.raise_for_status()
     except Exception as e:
         logger.warning(f"Cache store failed: {e}")
 
-# PageIndex-style two-stage retrieval
+# PageIndex-style two-stage retrieval, with keyword search alongside
 async def stage1_tree_search(
     question: str,
-    tree: Dict[str, Any],
+    index: TreeIndex,
     api_key: str,
     model: str
 ) -> tuple[List[str], str, int]:
     """
-    Stage 1: Tree Search (PageIndex approach)
-    Pass tree structure (without text) to LLM and ask it to identify relevant node IDs
+    Stage 1: Tree Search
+    The LLM picks sections from the document outline, helped by keyword matches.
+    Exact matches (labels, codes, quoted phrases) are always included.
     Returns: (list of node_ids, thinking_process, tokens_used)
     """
-    logger.info(f"Stage 1: Tree search with reasoning")
+    hits = index.search(question)
+    logger.info(f"Stage 1: {len(hits)} keyword hits, {sum(h.exact for h in hits)} exact")
 
-    # Remove text fields to reduce prompt size (PageIndex approach)
-    tree_without_text = remove_fields(tree.copy(), fields=['text'])
+    keyword_section = ""
+    if hits:
+        rows = "\n".join(
+            f"[{h.node_id}] {index.nodes[h.node_id].get('title', 'Untitled')} - "
+            f"{'exact match' if h.exact else 'contains'}: {h.match}"
+            for h in hits
+        )
+        keyword_section = f"""
+Keyword search found these sections. They contain the words, which does not always mean they answer the question:
+{rows}
+"""
 
-    # Create search prompt (following PageIndex pattern)
-    search_prompt = f"""You are given a question and a tree structure of a document.
-Each node contains a node id, node title, and corresponding page numbers.
+    search_prompt = f"""You are given a question and the outline of a document.
+Each line has a node id in brackets, the section title, its pages and, where available, a summary.
 Your task is to find all nodes that are likely to contain the answer to the question.
+Prefer the most specific sections. A parent section only holds its introduction, not its subsections.
 
 Question: {question}
 
-Document tree structure:
-{json.dumps(tree_without_text, indent=2)}
-
+Document outline:
+{index.outline(hits, OUTLINE_MAX_TOKENS)}
+{keyword_section}
 Please reply in the following JSON format:
 {{
     "thinking": "<Your thinking process on which nodes are relevant to the question>",
@@ -271,40 +281,111 @@ Please reply in the following JSON format:
 
 Directly return the final JSON structure. Do not output anything else."""
 
-    # Call LLM
     result, tokens = await call_llm(search_prompt, api_key, model, temperature=0.3, max_tokens=2000)
 
-    # Parse result
+    exact = [h.node_id for h in hits if h.exact][:3]
     try:
-        # Extract JSON from response (handle code blocks)
-        result = result.strip()
-        if result.startswith("```"):
-            lines = result.split("\n")
-            json_lines = [l for l in lines if l.strip() and not l.strip().startswith("```")]
-            result = "\n".join(json_lines)
-
-        result_json = json.loads(result)
-        node_list = result_json.get("node_list", [])
-        thinking = result_json.get("thinking", "")
-
-        logger.info(f"LLM thinking: {thinking}")
-        logger.info(f"Selected {len(node_list)} nodes: {node_list}")
-
-        return node_list, thinking, tokens
-    except Exception as e:
+        result_json = parse_json_reply(result)
+        selected = [str(n).strip("[]") for n in result_json.get("node_list", [])]
+        thinking = str(result_json.get("thinking", ""))
+    except (ValueError, TypeError) as e:
         logger.error(f"Failed to parse tree search result: {e}")
         logger.error(f"Raw result: {result}")
-        raise HTTPException(status_code=500, detail=f"Failed to parse tree search result: {str(e)}")
+        selected, thinking = [], "Section selection failed, so keyword matches were used."
 
-async def stage2_answer_generation(
+    node_list = [n for n in dict.fromkeys(exact + selected) if n in index.nodes]
+    if not node_list:
+        node_list = [h.node_id for h in hits[:3]]
+
+    logger.info(f"LLM thinking: {thinking}")
+    logger.info(f"Selected {len(node_list)} nodes: {node_list}")
+    return node_list, thinking, tokens
+
+def read_backtrack_request(reply: str) -> Optional[Dict[str, Any]]:
+    """Return the request if the LLM asked for more context instead of answering"""
+    marker = reply.rfind('"insufficient"')
+    start = reply.rfind("{", 0, marker) if marker >= 0 else -1
+    if start < 0:
+        return None
+    try:
+        request = parse_json_reply(reply[start:])
+    except ValueError:
+        # Cut off or malformed: still a request, just without usable suggestions
+        return {"insufficient": True} if reply[:start].strip() in ("", "```json", "```") else None
+    return request if request.get("insufficient") is True else None
+
+def expand_selection(
+    request: Dict[str, Any],
+    node_list: List[str],
+    index: TreeIndex,
+    limit: int
+) -> List[str]:
+    """Choose sections to add: the ones asked for, then keyword hits, then neighbours"""
+    def as_strings(value):
+        return [str(v) for v in value] if isinstance(value, list) else []
+
+    wanted = [n.strip("[]") for n in as_strings(request.get("node_ids"))]
+    for term in as_strings(request.get("search_terms"))[:5]:
+        wanted += [h.node_id for h in index.search(term, limit=2)]
+    new = [n for n in dict.fromkeys(wanted) if n in index.nodes and n not in node_list]
+    if not new:
+        new = [n for n, _ in index.related(node_list)][:3]
+    return new[:limit]
+
+async def retrieve_and_answer(
     question: str,
     node_list: List[str],
-    tree: Dict[str, Any],
+    index: TreeIndex,
     api_key: str,
     model: str,
     temperature: float,
     max_tokens: int,
-    citation_style: str
+    citation_style: str,
+    max_added_nodes: int
+) -> tuple[str, List[Dict[str, Any]], int, List[str], str]:
+    """
+    Stage 2 with backtracking. The LLM either answers or says what is missing, in which
+    case sections are added and it tries again. The last round must answer, so a question
+    that needs no backtracking costs no extra call.
+    Returns: (answer, citations, tokens_used, final node_list, notes on backtracking)
+    """
+    total_tokens, notes = 0, ""
+    for attempt in range(MAX_BACKTRACKS + 1):
+        answer, citations, tokens = await stage2_answer_generation(
+            question, node_list, index, api_key, model, temperature, max_tokens,
+            citation_style, can_backtrack=attempt < MAX_BACKTRACKS
+        )
+        total_tokens += tokens
+        request = read_backtrack_request(answer) if attempt < MAX_BACKTRACKS else None
+        if request is None:
+            return answer, citations, total_tokens, node_list, notes
+
+        added = expand_selection(request, node_list, index, max_added_nodes)
+        missing = str(request.get("missing") or "more detail")
+        titles = ", ".join(index.nodes[n].get("title", n) for n in added) or "nothing new"
+        logger.info(f"Backtrack {attempt + 1}: missing {missing!r}, adding {added}")
+        notes += f"\n\nMissing: {missing}. Also checking: {titles}."
+        # Put new sections first so they win if the context has to be trimmed.
+        node_list = added + node_list
+        if not added:
+            break
+
+    answer, citations, tokens = await stage2_answer_generation(
+        question, node_list, index, api_key, model, temperature, max_tokens,
+        citation_style, can_backtrack=False
+    )
+    return answer, citations, total_tokens + tokens, node_list, notes
+
+async def stage2_answer_generation(
+    question: str,
+    node_list: List[str],
+    index: TreeIndex,
+    api_key: str,
+    model: str,
+    temperature: float,
+    max_tokens: int,
+    citation_style: str,
+    can_backtrack: bool = False
 ) -> tuple[str, List[Dict[str, Any]], int]:
     """
     Stage 2: Answer Generation (PageIndex approach)
@@ -313,39 +394,33 @@ async def stage2_answer_generation(
     """
     logger.info(f"Stage 2: Answer generation from {len(node_list)} nodes")
 
-    # Create node mapping
-    node_map = create_node_mapping(tree)
-
-    # Extract relevant content and build citations
-    relevant_content_parts = []
-    citations = []
-
-    for node_id in node_list:
-        if node_id in node_map:
-            node = node_map[node_id]
-            title = node.get("title", "Untitled")
-            # Tree uses start_index/end_index, not start_page/end_page
-            start_page = node.get("start_index") or node.get("start_page", "?")
-            end_page = node.get("end_index") or node.get("end_page", "?")
-            text = node.get("text", "")
-
-            if text:
-                # Keep physical_index tags for page-level citations
-                relevant_content_parts.append(f"[Node {node_id}: {title}, pages {start_page}-{end_page}]\n{text}\n")
-                citations.append({
-                    "node_id": node_id,
-                    "section": title,
-                    "start_page": start_page,
-                    "end_page": end_page
-                })
-        else:
-            logger.warning(f"Node ID {node_id} not found in node map")
-
-    relevant_content = "\n\n".join(relevant_content_parts)
+    relevant_content, used_nodes = index.context(node_list, question, CONTEXT_MAX_TOKENS)
 
     if not relevant_content:
         logger.warning("No text content found in selected nodes")
         return "I couldn't find relevant content to answer this question.", [], 0
+
+    citations = []
+    for node_id in used_nodes:
+        node = index.nodes[node_id]
+        citations.append({
+            "node_id": node_id,
+            "section": node.get("title", "Untitled"),
+            "start_page": node.get("start_index") or node.get("start_page", "?"),
+            "end_page": node.get("end_index") or node.get("end_page", "?")
+        })
+
+    if can_backtrack:
+        nearby = "\n".join(
+            f"[{n}] {index.nodes[n].get('title', 'Untitled')} ({why})"
+            for n, why in index.related(node_list)
+        )
+        missing_instruction = f"""If the context lacks information needed to answer, do not answer. Reply with only this JSON:
+  {{"insufficient": true, "missing": "<what is missing>", "node_ids": ["<sections to read next>"], "search_terms": ["<exact words to look up in the document>"]}}
+  Related sections you can ask for:
+{nearby}"""
+    else:
+        missing_instruction = "If the context doesn't contain enough information to answer, say so clearly"
 
     # Create answer prompt (PageIndex approach)
     if citation_style == "inline":
@@ -378,7 +453,7 @@ Instructions:
   * Use indentation for sub-items
 - Keep your answer well-structured and easy to scan
 - {citation_instruction}
-- If the context doesn't contain enough information to answer, say so clearly
+- {missing_instruction}
 
 Example format:
 [For lists] The types include:
@@ -420,23 +495,13 @@ async def health():
 async def query_document(request: QueryRequest):
     """
     PageIndex-style two-stage retrieval:
-    Stage 1: Tree search - LLM identifies relevant node IDs through reasoning
-    Stage 2: Answer generation - Extract text from nodes and generate answer
+    Stage 1: Tree search - LLM picks relevant nodes, combined with exact keyword matches
+    Stage 2: Answer generation - answers from node text, or backtracks to more sections
     """
     logger.info(f"Processing query for document {request.document_id}: {request.question}")
 
     try:
-        # Check cache first
-        cached_result = None
-        if request.use_cache:
-            cache_key = generate_cache_key(request.question, request.document_id)
-            cached_result = await check_cache(cache_key)
-            if cached_result:
-                logger.info("Returning cached result")
-                return QueryResponse(**cached_result, cached=True)
-
         # Get configuration
-        api_key = await get_api_key()
         model_config = await get_model_config()
         query_settings = await get_query_settings()
 
@@ -444,6 +509,7 @@ async def query_document(request: QueryRequest):
         temperature = model_config.get("temperature", 0.7)
         max_tokens = model_config.get("max_tokens", 3000)
         citation_style = query_settings.get("citation_style", "inline")
+        max_added_nodes = query_settings.get("max_context_nodes", 5)
 
         # Get tree structure
         tree_data = await get_tree_from_storage(request.document_id)
@@ -452,25 +518,41 @@ async def query_document(request: QueryRequest):
         if not tree:
             raise HTTPException(status_code=404, detail="No tree structure found for document")
 
-        # Stage 1: Tree search (PageIndex approach)
+        # Check cache. Re-indexing creates a new tree id, so old answers are not reused.
+        if request.use_cache:
+            cache_key = generate_cache_key(
+                request.question, request.document_id, tree_data.get("id"), request.include_citations,
+                model, temperature, max_tokens, citation_style, max_added_nodes
+            )
+            cached_result = await check_cache(cache_key)
+            if cached_result:
+                logger.info("Returning cached result")
+                return QueryResponse(**{**cached_result, "cached": True, "tokens_used": 0, "cost": 0.0})
+
+        api_key = await get_api_key()
+        index = await get_tree_index(tree_data)
+
+        # Stage 1: Tree search with keyword hints
         node_list, thinking, tokens_stage1 = await stage1_tree_search(
             question=request.question,
-            tree=tree,
+            index=index,
             api_key=api_key,
             model=model
         )
 
-        # Stage 2: Answer generation (PageIndex approach)
-        answer, citations, tokens_stage2 = await stage2_answer_generation(
+        # Stage 2: Answer generation, reading more sections if needed
+        answer, citations, tokens_stage2, node_list, notes = await retrieve_and_answer(
             question=request.question,
             node_list=node_list,
-            tree=tree,
+            index=index,
             api_key=api_key,
             model=model,
             temperature=temperature,
             max_tokens=max_tokens,
-            citation_style=citation_style if request.include_citations else "none"
+            citation_style=citation_style if request.include_citations else "none",
+            max_added_nodes=max_added_nodes
         )
+        thinking += notes
 
         # Calculate total tokens and cost
         total_tokens = tokens_stage1 + tokens_stage2

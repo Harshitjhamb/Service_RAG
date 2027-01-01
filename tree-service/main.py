@@ -10,9 +10,8 @@ from typing import Optional, Dict, Any
 import httpx
 import logging
 import os
-from io import BytesIO
 
-from page_index import page_index_main
+from tree_builder import TreeBuildError, build_tree
 
 # Setup logging
 logging.basicConfig(level=logging.INFO)
@@ -36,6 +35,8 @@ SETTINGS_SERVICE_URL = os.getenv("SETTINGS_SERVICE_URL", "http://settings-servic
 class TreeGenerationRequest(BaseModel):
     doc_id: int
     config_override: Optional[Dict[str, Any]] = None
+    # Marker OCR output for the same PDF, created with --paginate_output
+    marker_markdown: Optional[str] = None
 
 
 class TreeGenerationResponse(BaseModel):
@@ -70,7 +71,7 @@ async def generate_tree(request: TreeGenerationRequest):
     Steps:
     1. Get document from storage service
     2. Get settings from settings service (tree generation config + API key)
-    3. Run PageIndex algorithm
+    3. Build the tree: bookmarks, fonts, text patterns, then the LLM as a last resort
     4. Save tree to storage service
     5. Return results
     """
@@ -106,7 +107,6 @@ async def generate_tree(request: TreeGenerationRequest):
                 raise HTTPException(status_code=404, detail="PDF file not found")
             pdf_bytes = pdf_response.content
 
-        pdf_stream = BytesIO(pdf_bytes)
         logger.info(f"Downloaded PDF: {len(pdf_bytes)} bytes")
 
         # Step 3: Get tree generation settings
@@ -132,22 +132,21 @@ async def generate_tree(request: TreeGenerationRequest):
 
         logger.info(f"Tree config: {tree_config}")
 
-        # Step 4: Get API key from settings
+        # Step 4: Get API key from settings. Most documents never need it, so a missing
+        # key only fails the request if the LLM fallback has to run.
         async with httpx.AsyncClient(timeout=30.0) as client:
             key_response = await client.get(f"{SETTINGS_SERVICE_URL}/get-key")
-            if key_response.status_code != 200:
-                raise HTTPException(status_code=500, detail="OpenAI API key not configured. Please add your API key in settings.")
-            api_key = key_response.json()["key"]
+            api_key = key_response.json()["key"] if key_response.status_code == 200 else None
 
-        logger.info("Retrieved API key")
+        logger.info("Retrieved API key" if api_key else "No API key configured")
 
-        # Emit progress: Starting PageIndex algorithm
+        # Emit progress: Starting tree construction
         try:
             async with httpx.AsyncClient(timeout=5.0) as client:
                 await client.post("http://chat-service:8004/emit/tree-progress", json={
                     "doc_id": doc_id,
                     "progress": 30,
-                    "message": "Running PageIndex algorithm..."
+                    "message": "Analyzing document structure..."
                 })
         except Exception as e:
             logger.warning(f"Failed to emit progress: {e}")
@@ -165,9 +164,15 @@ async def generate_tree(request: TreeGenerationRequest):
             except Exception as e:
                 logger.warning(f"Failed to emit progress: {e}")
 
-        # Step 5: Run PageIndex algorithm
-        logger.info("Running PageIndex algorithm...")
-        result = await page_index_main(pdf_stream, tree_config, api_key, progress_callback=emit_progress)
+        # Step 5: Build the tree
+        try:
+            result = await build_tree(
+                pdf_bytes, tree_config, api_key,
+                progress_callback=emit_progress,
+                marker_markdown=request.marker_markdown,
+            )
+        except TreeBuildError as e:
+            raise HTTPException(status_code=422, detail=str(e))
 
         logger.info(f"Tree generated: {result['num_nodes']} nodes from {result['num_pages']} pages")
 
@@ -193,7 +198,7 @@ async def generate_tree(request: TreeGenerationRequest):
                     "tree_data": result['tree'],
                     "num_pages": result['num_pages'],
                     "num_nodes": result['num_nodes'],
-                    "config": tree_config
+                    "config": {**tree_config, "extraction_tier": result['tier']}
                 }
             )
             if save_response.status_code != 200:

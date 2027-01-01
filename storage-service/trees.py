@@ -73,6 +73,8 @@ async def get_tree_by_document(doc_id: int):
         SELECT id, doc_id, tree_data, created_at
         FROM trees
         WHERE doc_id = ?
+        ORDER BY id DESC
+        LIMIT 1
     ''', (doc_id,)).fetchone()
 
     conn.close()

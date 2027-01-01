@@ -7,10 +7,7 @@ import tiktoken
 import json
 import logging
 import asyncio
-import pypdf
 import copy
-import pymupdf
-from io import BytesIO
 from typing import Optional, List, Dict, Any, Tuple
 import httpx
 
@@ -171,41 +168,6 @@ def get_leaf_nodes(structure: Any) -> List[Dict]:
     return []
 
 
-def get_page_tokens(pdf_path: Any, model: str = "gpt-4o-2024-11-20", pdf_parser: str = "PyPDF2") -> List[Tuple[str, int]]:
-    """Extract text and token counts from each page of PDF."""
-    enc = tiktoken.encoding_for_model(model)
-
-    if pdf_parser == "PyPDF2":
-        if isinstance(pdf_path, BytesIO):
-            pdf_reader = pypdf.PdfReader(pdf_path)
-        else:
-            pdf_reader = pypdf.PdfReader(pdf_path)
-
-        page_list = []
-        for page_num in range(len(pdf_reader.pages)):
-            page = pdf_reader.pages[page_num]
-            page_text = page.extract_text()
-            token_length = len(enc.encode(page_text))
-            page_list.append((page_text, token_length))
-        return page_list
-
-    elif pdf_parser == "PyMuPDF":
-        if isinstance(pdf_path, BytesIO):
-            pdf_stream = pdf_path
-            doc = pymupdf.open(stream=pdf_stream, filetype="pdf")
-        elif isinstance(pdf_path, str):
-            doc = pymupdf.open(pdf_path)
-
-        page_list = []
-        for page in doc:
-            page_text = page.get_text()
-            token_length = len(enc.encode(page_text))
-            page_list.append((page_text, token_length))
-        return page_list
-    else:
-        raise ValueError(f"Unsupported PDF parser: {pdf_parser}")
-
-
 def get_text_of_pdf_pages(pdf_pages: List[Tuple[str, int]], start_page: int, end_page: int) -> str:
     """Get concatenated text from page range."""
     text = ""
@@ -329,11 +291,17 @@ def add_node_text_with_labels(node: Any, pdf_pages: List[Tuple[str, int]]) -> No
             add_node_text_with_labels(node[index], pdf_pages)
 
 
+# A 1000-page book has hundreds of nodes, so summary calls are limited in number and size.
+SUMMARY_CONCURRENCY = 16
+SUMMARY_MAX_CHARS = 8000
+
+
 async def generate_node_summary(node: Dict, model: str, api_key: str) -> str:
     """Generate AI summary for a node's content."""
-    prompt = f"""You are given a part of a document, your task is to generate a description of the partial document about what are main points covered in the partial document.
+    prompt = f"""You are given a part of a document. In at most two sentences, describe the main points it covers, naming the specific concepts, so that a reader can decide whether it answers their question.
 
-Partial Document Text: {node['text']}
+Section title: {node['title']}
+Partial Document Text: {node['text'][:SUMMARY_MAX_CHARS]}
 
 Directly return the description, do not include any other text.
 """
@@ -342,13 +310,18 @@ Directly return the description, do not include any other text.
 
 
 async def generate_summaries_for_structure(structure: Any, model: str, api_key: str) -> Any:
-    """Generate summaries for all nodes in structure."""
-    nodes = structure_to_list(structure)
-    tasks = [generate_node_summary(node, model=model, api_key=api_key) for node in nodes]
-    summaries = await asyncio.gather(*tasks)
+    """Replace node summaries with AI summaries; a failed call keeps the existing one."""
+    limit = asyncio.Semaphore(SUMMARY_CONCURRENCY)
 
-    for node, summary in zip(nodes, summaries):
-        node['summary'] = summary
+    async def summarize(node: Dict) -> None:
+        if not (node.get('text') or '').strip():
+            return
+        async with limit:
+            summary = await generate_node_summary(node, model=model, api_key=api_key)
+        if summary and summary != "Error":  # ChatGPT_API_async returns "Error" after retries
+            node['summary'] = summary.strip()
+
+    await asyncio.gather(*(summarize(node) for node in structure_to_list(structure)))
     return structure
 
 
@@ -382,12 +355,3 @@ def convert_physical_index_to_int(data: Any) -> Any:
         else:
             return None
     return data
-
-
-def get_number_of_pages(pdf_path: Any) -> int:
-    """Get total number of pages in PDF."""
-    if isinstance(pdf_path, BytesIO):
-        pdf_reader = pypdf.PdfReader(pdf_path)
-    else:
-        pdf_reader = pypdf.PdfReader(pdf_path)
-    return len(pdf_reader.pages)
