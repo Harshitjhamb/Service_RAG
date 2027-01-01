@@ -322,6 +322,19 @@ class EnrichmentTests(unittest.TestCase):
         self.assertTrue(first["summary"].startswith("Memory is divided into frames of equal size."))
         self.assertIn("Contains Figure 2.1.", second["summary"])
 
+    def test_repeated_notices_are_not_used_as_summaries(self):
+        notice = ("This material is published by Example University Press.", 8, False)
+        writer = Writer()
+        for part in range(1, 4):
+            writer.page([(f"Part {part}", 20, True), notice])
+            writer.page([(f"{part}.1 Topic", 14, True)] + body() + [notice])
+        toc = [[level, title, page] for part in range(1, 4)
+               for level, title, page in ((1, f"Part {part}", 2 * part - 1), (2, f"{part}.1 Topic", 2 * part))]
+        nodes = flat(build(writer.bytes(toc))["tree"])
+        self.assertEqual(nodes[0]["summary"], "Covers 1.1 Topic.")
+        self.assertFalse([n["title"] for n in nodes if "University Press" in n["summary"]])
+        self.assertIn("University Press", nodes[0]["text"])  # the text itself is untouched
+
     def test_failed_ai_summary_keeps_the_extractive_one(self):
         active = peak = 0
 

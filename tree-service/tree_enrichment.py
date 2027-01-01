@@ -23,6 +23,8 @@ from utils import structure_to_list
 logger = logging.getLogger(__name__)
 
 MAX_SUMMARY_SENTENCE = 220
+MIN_NOTICE_LENGTH = 25
+MIN_NOTICE_PAGES = 3
 MAX_REFERENCES_PER_NODE = 25
 
 ANCHOR = re.compile(
@@ -117,6 +119,7 @@ def _title_line(title: str, lines: List[str], search_from: int) -> int:
 
 def _add_summaries(nodes: List[Dict], sections: List[Lines]) -> None:
     """Opening sentence, distinctive terms and numbered items. No LLM involved."""
+    sections = _without_repeated_lines(sections)
     term_counts = [_term_counts(lines) for lines in sections]
     document_frequency = Counter(term for counts in term_counts for term in counts)
     for node, lines, counts in zip(nodes, sections, term_counts):
@@ -144,6 +147,17 @@ def _add_summaries(nodes: List[Dict], sections: List[Lines]) -> None:
             parts.append(f"Covers {'; '.join(titles)}"[:MAX_SUMMARY_SENTENCE] + ".")
         if parts:
             node["summary"] = " ".join(parts)
+
+
+def _without_repeated_lines(sections: List[Lines]) -> List[Lines]:
+    """Drop long lines found on several pages, such as copyright notices."""
+    pages: Dict[str, set] = {}
+    for lines in sections:
+        for page, text in lines:
+            if len(text) >= MIN_NOTICE_LENGTH:
+                pages.setdefault(text.strip(), set()).add(page)
+    notices = {text for text, found_on in pages.items() if len(found_on) >= MIN_NOTICE_PAGES}
+    return [[(page, text) for page, text in lines if text.strip() not in notices] for lines in sections]
 
 
 def _term_counts(lines: Lines) -> Counter:
