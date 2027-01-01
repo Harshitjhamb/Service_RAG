@@ -71,7 +71,7 @@ Everyone's questions are paid with the OpenAI key in `.env`. Two values there li
 | Value | Limits | Without a value | On Render |
 |---|---|---|---|
 | `DAILY_QUESTIONS` | Questions each user can ask | No limit | 20 |
-| `DAILY_BUDGET` | Dollars for everyone together | No limit | 1 |
+| `DAILY_BUDGET` | Dollars for everyone together | No limit | 0.5 |
 
 - Every OpenAI call is checked first. Once a limit is reached, the chat says so and nothing more is spent. Calls already running finish, so the total can end slightly above the budget.
 - Repeated questions are answered from the cache. They are free and do not count.
