@@ -10,7 +10,6 @@ import {
 } from '@/components/ui/dialog'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Slider } from '@/components/ui/slider'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -22,12 +21,6 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import {
-  Eye,
-  EyeOff,
-  Check,
-  X,
-  Loader2,
-  Key,
   TreePine,
   Search,
   Brain,
@@ -38,7 +31,6 @@ import {
   User,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
-import { maskAPIKey } from '@/lib/utils'
 import { settingsApi } from '@/lib/api'
 import { useAuth } from '@/components/auth/auth-gate'
 import { AccountSettings } from './account-settings'
@@ -69,12 +61,6 @@ function OwnSettings({ open, onOpenChange }: SettingsDialogProps) {
 }
 
 function AllSettings({ open, onOpenChange }: SettingsDialogProps) {
-  // API Key State
-  const [apiKey, setApiKey] = useState('')
-  const [showKey, setShowKey] = useState(false)
-  const [verifying, setVerifying] = useState(false)
-  const [keyStatus, setKeyStatus] = useState<'valid' | 'invalid' | null>(null)
-
   // Tree Generation Settings
   const [treeSettings, setTreeSettings] = useState({
     toc_check_page_num: 20,
@@ -133,23 +119,10 @@ function AllSettings({ open, onOpenChange }: SettingsDialogProps) {
 
   const loadAllSettings = async () => {
     await Promise.all([
-      loadKeyStatus(),
       loadTreeSettings(),
       loadQuerySettings(),
       loadModelSettings(),
     ])
-  }
-
-  const loadKeyStatus = async () => {
-    try {
-      const data = await settingsApi.getKeyStatus()
-      if (data.exists) {
-        setApiKey(data.partial_key || '') // Show masked key
-        setKeyStatus('valid')
-      }
-    } catch (error) {
-      console.error('Failed to load key status:', error)
-    }
   }
 
   const loadTreeSettings = async () => {
@@ -176,30 +149,6 @@ function AllSettings({ open, onOpenChange }: SettingsDialogProps) {
       setModelSettings(data)
     } catch (error) {
       console.error('Failed to load model settings:', error)
-    }
-  }
-
-  const verifyKey = async () => {
-    setVerifying(true)
-    try {
-      // Verify the API key with backend
-      const result = await settingsApi.verifyKey(apiKey)
-
-      if (result.valid) {
-        // Save the key if valid
-        const saveResult = await settingsApi.saveKey(apiKey)
-        setApiKey(saveResult.partial_key) // Show masked key
-        setKeyStatus('valid')
-        toast.success('API key verified and saved!')
-      } else {
-        setKeyStatus('invalid')
-        toast.error(result.message || 'Invalid API key')
-      }
-    } catch (error: any) {
-      setKeyStatus('invalid')
-      toast.error(error.message || 'Failed to verify API key')
-    } finally {
-      setVerifying(false)
     }
   }
 
@@ -230,12 +179,8 @@ function AllSettings({ open, onOpenChange }: SettingsDialogProps) {
           </DialogDescription>
         </DialogHeader>
 
-        <Tabs defaultValue="api-keys" className="w-full">
-          <TabsList className="grid w-full grid-cols-7">
-            <TabsTrigger value="api-keys" className="text-xs">
-              <Key className="mr-1 h-3 w-3" />
-              API Keys
-            </TabsTrigger>
+        <Tabs defaultValue="tree-gen" className="w-full">
+          <TabsList className="grid w-full grid-cols-6">
             <TabsTrigger value="tree-gen" className="text-xs">
               <TreePine className="mr-1 h-3 w-3" />
               Tree Gen
@@ -265,70 +210,6 @@ function AllSettings({ open, onOpenChange }: SettingsDialogProps) {
           {/* Account Tab */}
           <TabsContent value="account">
             <AccountSettings />
-          </TabsContent>
-
-          {/* API Keys Tab */}
-          <TabsContent value="api-keys" className="space-y-4">
-            <Card>
-              <CardHeader>
-                <CardTitle>OpenAI API Key</CardTitle>
-                <CardDescription>
-                  Your API key is encrypted and stored securely
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="flex gap-2">
-                  <div className="relative flex-1">
-                    <Input
-                      type={showKey ? 'text' : 'password'}
-                      value={apiKey}
-                      onChange={(e) => setApiKey(e.target.value)}
-                      placeholder="sk-..."
-                      className="pr-10"
-                    />
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="absolute right-0 top-0"
-                      onClick={() => setShowKey(!showKey)}
-                    >
-                      {showKey ? <EyeOff size={16} /> : <Eye size={16} />}
-                    </Button>
-                  </div>
-                  <Button
-                    onClick={verifyKey}
-                    disabled={!apiKey || verifying}
-                  >
-                    {verifying ? (
-                      <Loader2 className="animate-spin" size={16} />
-                    ) : (
-                      'Verify'
-                    )}
-                  </Button>
-                </div>
-
-                {keyStatus && (
-                  <div className={`flex items-center gap-2 text-sm ${
-                    keyStatus === 'valid' ? 'text-green-600' : 'text-red-600'
-                  }`}>
-                    {keyStatus === 'valid' ? <Check size={16} /> : <X size={16} />}
-                    {keyStatus === 'valid'
-                      ? `Key verified: ${maskAPIKey(apiKey)}`
-                      : 'Invalid API key'}
-                  </div>
-                )}
-
-                <div className="rounded-lg bg-muted p-3 text-sm">
-                  <div className="flex items-start gap-2">
-                    <Info className="h-4 w-4 text-muted-foreground mt-0.5" />
-                    <div className="space-y-1">
-                      <p>Get your OpenAI API key from the <a href="https://platform.openai.com/api-keys" target="_blank" className="underline">OpenAI Platform</a></p>
-                      <p className="text-xs text-muted-foreground">Your key starts with "sk-" and is used to access OpenAI models</p>
-                    </div>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
           </TabsContent>
 
           {/* Tree Generation Tab */}

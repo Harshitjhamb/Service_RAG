@@ -2,9 +2,6 @@
 from pydantic import BaseModel, Field
 from typing import Literal
 
-class APIKeyRequest(BaseModel):
-    key: str
-
 class Credentials(BaseModel):
     username: str
     password: str

@@ -43,7 +43,7 @@ def logged_in_user(request: Request) -> User:
     return request.state.user
 
 def admin_only(user: User = Depends(logged_in_user)) -> None:
-    """For settings that everyone shares, such as the OpenAI key"""
+    """For settings that everyone shares, such as the model"""
     if not user.is_admin:
         raise HTTPException(status_code=403, detail="Only the admin account can do this.")
 

@@ -256,9 +256,9 @@ class GatewayTests(unittest.TestCase):
                 path = path.format(event_type="tree-started")
                 self.assertEqual(self.ben.request(method, path, json={}).status_code, 403, f"{method} {path}")
                 checked += 1
-        self.assertGreater(checked, 12)
+        self.assertEqual(checked, 13)
         self.assertEqual(self.forwarded, [])
-        self.assertEqual(self.asha.get("/api/settings/key-status").status_code, 200)
+        self.assertEqual(self.asha.get("/api/settings/model").status_code, 200)
 
     def test_asking_for_missing_items_does_not_cut_off_everyone(self):
         self.sign_up(self.asha, "asha")

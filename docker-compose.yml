@@ -196,7 +196,7 @@ services:
       - SERVICE_NAME=settings-service
       - PORT=8007
       - DATABASE_PATH=/app/data/settings.db
-      - ENCRYPTION_KEY=${ENCRYPTION_KEY}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
     networks:
       - service_rag-network
     restart: unless-stopped

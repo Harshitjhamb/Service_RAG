@@ -2,7 +2,7 @@
 User accounts and their login sessions.
 
 Anyone who can open the app can sign up. The first account is the admin: only it may see or
-change the settings everyone shares, such as the OpenAI key.
+change the settings everyone shares, such as the model.
 """
 import hashlib
 import hmac

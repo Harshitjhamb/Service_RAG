@@ -26,7 +26,7 @@ export const AUTH_EXPIRED = 'auth:expired'
 export interface User {
   id: number
   username: string
-  is_admin: boolean // may change the settings everyone shares, such as the OpenAI key
+  is_admin: boolean // may change the settings everyone shares, such as the model
   has_security_question: boolean
 }
 
@@ -233,30 +233,6 @@ export interface ModelConfig {
 }
 
 export const settingsApi = {
-  /**
-   * Verify OpenAI API key
-   */
-  verifyKey: async (key: string): Promise<{ valid: boolean; message: string }> => {
-    const response = await api.post('/api/settings/verify-key', { key })
-    return response.data
-  },
-
-  /**
-   * Save OpenAI API key
-   */
-  saveKey: async (key: string): Promise<{ success: boolean; partial_key: string }> => {
-    const response = await api.post('/api/settings/save-key', { key })
-    return response.data
-  },
-
-  /**
-   * Get key status (without revealing the key)
-   */
-  getKeyStatus: async (): Promise<{ has_key: boolean; partial_key?: string }> => {
-    const response = await api.get('/api/settings/key-status')
-    return response.data
-  },
-
   /**
    * Get tree generation settings
    */

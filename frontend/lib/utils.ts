@@ -46,13 +46,6 @@ export function truncate(str: string, length: number): string {
   return str.slice(0, length) + '...'
 }
 
-export function maskAPIKey(key: string): string {
-  if (key.length > 10) {
-    return `${key.slice(0, 7)}...${key.slice(-4)}`
-  }
-  return '***'
-}
-
 export function debounce<T extends (...args: any[]) => any>(
   func: T,
   wait: number

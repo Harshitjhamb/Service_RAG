@@ -9,45 +9,6 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/settings", tags=["settings"], dependencies=[Depends(admin_only)])
 
 
-@router.post("/verify-key")
-async def verify_api_key(
-    request: Dict[str, Any],
-    registry: ServiceRegistry = Depends(get_service_registry)
-):
-    """Verify OpenAI API key"""
-    try:
-        client = registry.get("settings")
-        response = await client.post("/verify-key", json=request)
-        return response.json()
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
-
-
-@router.post("/save-key")
-async def save_api_key(
-    request: Dict[str, Any],
-    registry: ServiceRegistry = Depends(get_service_registry)
-):
-    """Save OpenAI API key"""
-    try:
-        client = registry.get("settings")
-        response = await client.post("/save-key", json=request)
-        return response.json()
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
-
-
-@router.get("/key-status")
-async def get_key_status(registry: ServiceRegistry = Depends(get_service_registry)):
-    """Get API key status"""
-    try:
-        client = registry.get("settings")
-        response = await client.get("/key-status")
-        return response.json()
-    except Exception as e:
-        return {"status": "unchecked", "error": str(e)}
-
-
 @router.get("/tree")
 async def get_tree_settings(registry: ServiceRegistry = Depends(get_service_registry)):
     """Get tree generation settings"""

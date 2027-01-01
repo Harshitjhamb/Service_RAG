@@ -50,16 +50,23 @@ The system has nine services, each with a single responsibility: a frontend, an 
 | Chat | 8004 | Real-time streaming over WebSocket | FastAPI, Socket.IO |
 | Storage | 8005 | Documents, trees and conversations | FastAPI, SQLite |
 | Cache | 8006 | Query result caching with TTL | FastAPI, in-memory |
-| Settings | 8007 | Login, API keys and configuration | FastAPI, encryption |
+| Settings | 8007 | Accounts and configuration | FastAPI, SQLite |
 
 Only the frontend, gateway and chat ports are open, and only on the computer running Docker. The other services are reachable only from inside Docker.
+
+## Setup
+
+1. Copy `.env.example` to `.env` and add your OpenAI key after `OPENAI_API_KEY=`.
+2. Run `docker compose up -d --build` and open http://localhost:3000.
+
+The key stays in `.env`, which Git ignores. It is not stored in the database or sent to the browser. After changing it, run `docker compose up -d` again.
 
 ## Accounts
 
 The app opens on a login screen where anyone can also sign up with a username, a password and a security question.
 
 - **Private by user.** Everyone sees only their own documents and chats.
-- **The first account is the admin.** Only it can see or change the shared settings, such as the OpenAI key. Everyone's questions use that key, so they spend the admin's OpenAI credit.
+- **The first account is the admin.** Only it can see or change the settings everyone shares, such as the model. Everyone's questions use the OpenAI key in `.env`, so they spend its credit.
 - **Forgotten password.** "Forgot password?" asks the security question, sets a new password and logs out every other session. The app needs no email server for this.
 - **Settings → Account** changes the password or the security question. Both ask for the current password.
 
