@@ -262,6 +262,21 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(self.forwarded, [])
         self.assertEqual(self.asha.get("/api/settings/model").status_code, 200)
 
+    def test_outlines_come_without_text(self):
+        self.sign_up(self.asha, "asha")
+        doc = self.storage("/documents", owner_id=1, filename="resume.pdf", file_path="x", size=1)
+        self.storage("/trees", doc_id=doc, tree_data=[{"title": "Resume", "text": "long"}])
+        for query, tree in (("", [{"title": "Resume", "text": "long"}]), ("?outline=true", [{"title": "Resume"}])):
+            self.assertEqual(self.asha.get(f"/api/trees/document/{doc}{query}").json()["tree_data"], tree)
+
+    def test_a_failed_document_says_why(self):
+        self.sign_up(self.asha, "asha")
+        doc = self.storage("/documents", owner_id=1, filename="scan.pdf", file_path="x", size=1)
+        scanned = httpx.MockTransport(lambda _: httpx.Response(422, json={"detail": "This PDF has no text layer."}))
+        main.service_registry.get("trees").async_client = httpx.AsyncClient(transport=scanned, base_url="http://trees")
+        reply = self.asha.post(f"/api/trees/generate/{doc}")
+        self.assertEqual((reply.status_code, reply.json()["detail"]), (422, "This PDF has no text layer."))
+
     def test_asking_for_missing_items_does_not_cut_off_everyone(self):
         self.sign_up(self.asha, "asha")
         for _ in range(8):
