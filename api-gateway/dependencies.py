@@ -1,4 +1,5 @@
 """Shared dependencies for API Gateway"""
+import os
 from typing import Optional
 
 from circuitbreaker import CircuitBreakerError
@@ -9,7 +10,7 @@ import httpx
 from service_client import ServiceRegistry
 
 SESSION_COOKIE = "service_rag_session"  # also read by the chat service
-ALLOWED_ORIGINS = ["http://localhost:3000", "http://frontend:3000"]
+ALLOWED_ORIGINS = os.getenv("ALLOWED_ORIGINS", "http://localhost:3000").split(",")
 
 # Global service registry instance
 service_registry = ServiceRegistry()

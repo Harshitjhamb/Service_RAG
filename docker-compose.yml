@@ -3,7 +3,9 @@
 services:
   # Frontend - Beautiful UI with Next.js
   frontend:
-    build: ./frontend
+    build:
+      context: ./frontend
+      target: dev
     container_name: service_rag-frontend
     ports:
       - "127.0.0.1:3000:3000"
@@ -197,6 +199,7 @@ services:
       - PORT=8007
       - DATABASE_PATH=/app/data/settings.db
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - SIGNUP_CODE=${SIGNUP_CODE:-}
     networks:
       - service_rag-network
     restart: unless-stopped

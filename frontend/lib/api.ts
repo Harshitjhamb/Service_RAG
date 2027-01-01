@@ -32,6 +32,7 @@ export interface User {
 
 export interface AuthStatus {
   has_accounts: boolean
+  needs_signup_code: boolean
   user: User | null
 }
 
@@ -49,7 +50,7 @@ export const authApi = {
     return response.data
   },
 
-  signUp: async (form: SecurityQuestion & { username: string; password: string }): Promise<User> => {
+  signUp: async (form: SecurityQuestion & { username: string; password: string; code: string }): Promise<User> => {
     const response = await api.post<User>('/api/auth/signup', form)
     return response.data
   },
@@ -118,7 +119,7 @@ export const documentsApi = {
       headers: {
         'Content-Type': 'multipart/form-data',
       },
-      timeout: 60000, // 1 minute for upload
+      timeout: 600000, // 10 minutes, for large files on slow connections
     })
 
     return response.data

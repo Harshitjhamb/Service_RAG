@@ -35,6 +35,8 @@ interface Document {
   progress?: number
 }
 
+const MAX_UPLOAD_MB = 100 // also enforced by the Caddyfile
+
 const STATUS = {
   uploaded: { label: 'No tree yet', color: 'text-muted-foreground' },
   processing: { label: 'Processing', color: 'text-amber-700 dark:text-amber-400' },
@@ -221,7 +223,11 @@ export function DocumentsPanel({
   }
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
-    onDrop,
+    onDropAccepted: onDrop,
+    onDropRejected: (rejected) => rejected.forEach(({ file }) => (
+      toast.error(`${file.name} was not uploaded. Choose a PDF of up to ${MAX_UPLOAD_MB} MB.`)
+    )),
+    maxSize: MAX_UPLOAD_MB * 1024 * 1024,
     accept: {
       'application/pdf': ['.pdf'],
     },

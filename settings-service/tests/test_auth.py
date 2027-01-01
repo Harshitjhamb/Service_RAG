@@ -70,6 +70,16 @@ class AuthTests(unittest.TestCase):
             self.assert_refused(400, auth.sign_up, *form)
         self.assertFalse(auth.has_accounts())
 
+    def test_a_signup_code_keeps_strangers_out(self):
+        self.assertFalse(auth.needs_signup_code())
+        with mock.patch.object(auth.config, "SIGNUP_CODE", "let-me-in"):
+            self.assertTrue(auth.needs_signup_code())
+            for wrong in ("", "LET-ME-IN", "let-me", "let-me-in2", "é"):
+                self.assert_refused(403, auth.sign_up, "asha", PASSWORD, QUESTION, ANSWER, wrong)
+            self.assertFalse(auth.has_accounts())
+            auth.sign_up("asha", PASSWORD, QUESTION, ANSWER, " let-me-in ")
+            auth.login("asha", PASSWORD)  # only signing up needs it
+
     def test_login(self):
         self.sign_up("Asha")
         self.sign_up("ben")

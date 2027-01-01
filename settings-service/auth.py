@@ -1,7 +1,7 @@
 """
 User accounts and their login sessions.
 
-Anyone who can open the app can sign up. The first account is the admin: only it may see or
+Anyone who can open the app can sign up, unless .env sets a SIGNUP_CODE. The first account is the admin: only it may see or
 change the settings everyone shares, such as the model.
 """
 import hashlib
@@ -12,6 +12,8 @@ import threading
 import time
 from contextlib import closing
 from typing import Optional
+
+import config
 
 DATABASE = "data/settings.db"
 ADMIN_ID = 1
@@ -137,8 +139,14 @@ def has_accounts() -> bool:
         return conn.execute("SELECT 1 FROM users").fetchone() is not None
 
 
-def sign_up(username: str, password: str, question: str, answer: str) -> str:
+def needs_signup_code() -> bool:
+    return bool(config.SIGNUP_CODE)
+
+
+def sign_up(username: str, password: str, question: str, answer: str, code: str = "") -> str:
     """Create an account and log in. Returns a session token."""
+    if needs_signup_code() and not hmac.compare_digest(code.strip().encode(), config.SIGNUP_CODE.encode()):
+        raise AuthError(403, "That invite code is not right.")
     username = username.strip()
     if not 1 <= len(username) <= MAX_USERNAME:
         raise AuthError(400, f"Use a username of 1 to {MAX_USERNAME} characters.")

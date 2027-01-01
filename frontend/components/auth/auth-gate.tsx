@@ -36,12 +36,12 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
     }
   }, [])
 
-  const showUser = (user: User) => setStatus({ has_accounts: true, user })
+  const showUser = (user: User) => setStatus((old) => old && { ...old, has_accounts: true, user })
 
   const showLogin = useCallback(() => {
     wsManager.disconnect()
     setIsLoggingOut(false)
-    setStatus({ has_accounts: true, user: null })
+    setStatus((old) => old && { ...old, user: null })
   }, [])
 
   useEffect(() => {
@@ -71,8 +71,16 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
   }
   if (!status) return null
 
-  const { user, has_accounts } = status
-  if (!user) return <AuthForms initialScreen={has_accounts ? 'login' : 'signup'} onSuccess={showUser} />
+  const { user, has_accounts, needs_signup_code } = status
+  if (!user) {
+    return (
+      <AuthForms
+        initialScreen={has_accounts ? 'login' : 'signup'}
+        needsCode={needs_signup_code}
+        onSuccess={showUser}
+      />
+    )
+  }
 
   return (
     <AuthContext.Provider value={{ user, askToLogOut }}>

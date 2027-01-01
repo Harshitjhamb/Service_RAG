@@ -1,0 +1,64 @@
+# Used on top of docker-compose.yml to run the app on a server. See "Deploy" in the README.
+# The code comes from the images, nothing reloads, and only the frontend, which
+# runs Caddy, is reachable from outside.
+x-service: &service
+  ports: !reset []
+  volumes: !reset []
+  logging:
+    options: { max-size: 10m, max-file: "3" }
+
+services:
+  frontend:
+    <<: *service
+    build: { target: prod }
+    ports: !override ["80:80", "443:443", "443:443/udp"]
+    environment: !override
+      - DOMAIN=${DOMAIN:?Add DOMAIN to .env, such as DOMAIN=rag.example.com}
+    volumes: !override ["caddy-data:/data"] # the certificate
+    depends_on: !override [api-gateway, chat-service]
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:2019/config/"]
+
+  api-gateway:
+    <<: *service
+    command: uvicorn main:app --host 0.0.0.0 --port 8000
+    environment:
+      - ALLOWED_ORIGINS=https://${DOMAIN}
+      - FORWARDED_ALLOW_IPS=* # only Caddy can reach it, and it says whether the visitor used HTTPS
+
+  chat-service:
+    <<: *service
+    command: uvicorn main:app --host 0.0.0.0 --port 8004
+    environment:
+      - ALLOWED_ORIGINS=https://${DOMAIN}
+
+  document-service:
+    <<: *service
+    command: uvicorn main:app --host 0.0.0.0 --port 8001
+    volumes: !override ["uploads:/app/uploads"]
+
+  tree-service:
+    <<: *service
+    command: uvicorn main:app --host 0.0.0.0 --port 8002
+    volumes: !override ["tree-data:/app/trees"]
+
+  query-service:
+    <<: *service
+    command: uvicorn main:app --host 0.0.0.0 --port 8003
+
+  storage-service:
+    <<: *service
+    command: uvicorn main:app --host 0.0.0.0 --port 8005
+    volumes: !override ["data:/app/data", "uploads:/app/uploads"]
+
+  cache-service:
+    <<: *service
+    command: uvicorn main:app --host 0.0.0.0 --port 8006
+
+  settings-service:
+    <<: *service
+    command: uvicorn main:app --host 0.0.0.0 --port 8007
+    volumes: !override ["settings-data:/app/data"]
+
+volumes:
+  caddy-data:

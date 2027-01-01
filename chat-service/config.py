@@ -7,4 +7,4 @@ STORAGE_SERVICE = os.getenv("STORAGE_SERVICE_URL", "http://storage-service:8005"
 SETTINGS_SERVICE = os.getenv("SETTINGS_SERVICE_URL", "http://settings-service:8007")
 
 SESSION_COOKIE = "service_rag_session"  # set by the gateway
-ALLOWED_ORIGINS = ["http://localhost:3000"]
+ALLOWED_ORIGINS = os.getenv("ALLOWED_ORIGINS", "http://localhost:3000").split(",")

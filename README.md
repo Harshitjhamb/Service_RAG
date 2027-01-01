@@ -19,9 +19,9 @@ A production-ready, reasoning-based Retrieval-Augmented Generation (RAG) system 
 
 **Frontend:** Next.js 14, React 18.2, Tailwind CSS 3.4, Socket.IO 4.5, TanStack Query 5, Framer Motion 11, Axios 1.6, React Hook Form 7.48
 
-**Backend:** Python 3.11, FastAPI 0.121.1, Uvicorn 0.38.0, Pydantic 2.12.4, Python Socket.IO 5.12.0, OpenAI SDK 2.7.2, httpx 0.28.1, tiktoken 0.12.0, PyMuPDF 1.26.6
+**Backend:** Python 3.11, FastAPI 0.170.9, Uvicorn 0.38.0, Pydantic 2.12.4, Python Socket.IO 5.16.2, OpenAI SDK 2.7.2, httpx 0.28.1, tiktoken 0.12.0, PyMuPDF 1.26.7
 
-**Infrastructure:** Docker, Docker Compose, SQLite 3
+**Infrastructure:** Docker, Docker Compose, SQLite 3, Caddy (production)
 
 ## Architecture
 
@@ -65,7 +65,7 @@ The key stays in `.env`, which Git ignores. It is not stored in the database or 
 
 ## Accounts
 
-The app opens on a login screen where anyone can also sign up with a username, a password and a security question.
+The app opens on a login screen where anyone can also sign up with a username, a password and a security question. To let in only people you invite, set `SIGNUP_CODE` in `.env`. Signing up then also asks for that code.
 
 - **Private by user.** Everyone sees only their own documents and chats.
 - **The first account is the admin.** Only it can see or change the settings everyone shares, such as the model. Everyone's questions use the OpenAI key in `.env`, so they spend its credit.
@@ -86,7 +86,19 @@ If someone cannot answer their question either, whoever runs the server can set 
 docker exec -it service_rag-settings python reset_password.py
 ```
 
-Before putting the app on the internet, serve it over HTTPS, replace the development servers, limit who can sign up, and update the allowed origins in `api-gateway/dependencies.py` and `chat-service/config.py`.
+## Deploy
+
+`docker-compose.prod.yml` changes the setup for a public server. Caddy serves the built frontend, gets and renews the HTTPS certificate, and is the only part reachable from the internet.
+
+You need a Linux server with at least 2 GB of memory, [Docker](https://docs.docker.com/engine/install/), and ports 80 and 443 open. You also need a domain that points to the server. Without one, use the server's IP address followed by `.sslip.io`, such as `203.0.113.7.sslip.io`.
+
+1. Clone this repository on the server and copy `.env.example` to `.env`.
+2. In `.env`, add your OpenAI key and fill in the lines under "On a server".
+3. Run `docker compose up -d --build`, open `https://` followed by your domain, and sign up straight away, because the first account is the admin.
+
+Everyone who signs up spends your OpenAI credit, so set a `SIGNUP_CODE` and a monthly budget in your OpenAI account.
+
+To update, run `git pull` and then `docker compose up -d --build`. All accounts, chats and documents are in `volumes/`. Back that folder up, or copy it to another server to move them there.
 
 ## How It Works
 

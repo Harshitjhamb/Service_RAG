@@ -19,16 +19,17 @@ type Screen = 'login' | 'signup' | 'forgot'
 
 interface AuthFormsProps {
   initialScreen: Screen
+  needsCode: boolean // signing up needs an invite code
   onSuccess: (user: User) => void
 }
 
 /** Everything a visitor can do before logging in */
-export function AuthForms({ initialScreen, onSuccess }: AuthFormsProps) {
+export function AuthForms({ initialScreen, needsCode, onSuccess }: AuthFormsProps) {
   const [screen, setScreen] = useState<Screen>(initialScreen)
   const [username, setUsername] = useState('') // kept when switching screens
   const props = { username, onUsername: setUsername, onSuccess, onSwitch: setScreen }
 
-  if (screen === 'signup') return <SignUpForm {...props} />
+  if (screen === 'signup') return <SignUpForm {...props} needsCode={needsCode} />
   if (screen === 'forgot') return <ForgotPasswordForm {...props} />
   return <LogInForm {...props} />
 }
@@ -68,14 +69,15 @@ function LogInForm({ username, onUsername, onSuccess, onSwitch }: FormProps) {
   )
 }
 
-function SignUpForm({ username, onUsername, onSuccess, onSwitch }: FormProps) {
+function SignUpForm({ username, needsCode, onUsername, onSuccess, onSwitch }: FormProps & { needsCode: boolean }) {
+  const [code, setCode] = useState('')
   const [password, setPassword] = useState('')
   const [repeated, setRepeated] = useState('')
   const [question, setQuestion] = useState('')
   const [answer, setAnswer] = useState('')
   const { error, isBusy, submit } = useSubmit(async () => {
     checkNewPassword(password, repeated)
-    onSuccess(await authApi.signUp({ username, password, question, answer }))
+    onSuccess(await authApi.signUp({ username, password, question, answer, code }))
   })
 
   return (
@@ -95,6 +97,17 @@ function SignUpForm({ username, onUsername, onSuccess, onSwitch }: FormProps) {
           onQuestion={setQuestion}
           onAnswer={setAnswer}
         />
+        {needsCode && (
+          <Field
+            id="code"
+            label="Invite code"
+            value={code}
+            onChange={(e) => setCode(e.target.value)}
+            autoComplete="off"
+            autoCapitalize="none"
+            maxLength={128}
+          />
+        )}
         <FormError message={error} />
         <Button type="submit" className="w-full" disabled={isBusy}>Sign up</Button>
       </form>

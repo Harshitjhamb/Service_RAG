@@ -26,12 +26,12 @@ def _start(action, *args) -> dict:
 
 @router.get("/status")
 def status():
-    return {"has_accounts": auth.has_accounts()}
+    return {"has_accounts": auth.has_accounts(), "needs_signup_code": auth.needs_signup_code()}
 
 
 @router.post("/signup")
 def sign_up(form: SignUp):
-    return _start(auth.sign_up, form.username, form.password, form.question, form.answer)
+    return _start(auth.sign_up, form.username, form.password, form.question, form.answer, form.code)
 
 
 @router.post("/login")
