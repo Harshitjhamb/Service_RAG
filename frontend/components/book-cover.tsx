@@ -1,3 +1,4 @@
+import type { Document } from '@/lib/api'
 import { cn, withoutPdf } from '@/lib/utils'
 
 const CLOTHS = ['#1f5a45', '#7a2431', '#22406b', '#85560f', '#5b2f5e', '#155e63', '#9a3f1d', '#3e4c59']
@@ -41,16 +42,34 @@ export function BookIcon({ documentId, className }: { documentId: number; classN
   )
 }
 
-/** Three blank books, for an empty library */
-export function BookFan() {
+interface BookFanProps {
+  front?: Pick<Document, 'id' | 'filename' | 'page_count'> // without it, all three books are blank
+  className?: string
+  bookClassName?: string
+}
+
+/** Three books that come up one after another and stand like a fan */
+export function BookFan({ front, className, bookClassName = 'w-24' }: BookFanProps) {
+  const colour = front?.id ?? 0
+  const blank = (offset: number) => (
+    <div className="book" style={cloth(colour + offset)}>
+      <div className="book-paper" />
+      <div className="book-front" />
+    </div>
+  )
+  const books = [
+    { place: '-rotate-12 translate-x-1/3 translate-y-2', book: blank(1) },
+    {
+      place: 'book-item -translate-y-1',
+      book: front ? <BookCover documentId={front.id} filename={front.filename} pages={front.page_count} /> : blank(0),
+    },
+    { place: 'rotate-12 -translate-x-1/3 translate-y-2', book: blank(2) },
+  ]
   return (
-    <div aria-hidden className="flex items-end justify-center pb-4">
-      {['-rotate-12 translate-x-8 translate-y-2', 'z-10 -translate-y-1', 'rotate-12 -translate-x-8 translate-y-2'].map((place, index) => (
-        <div key={place} className="rise" style={{ animationDelay: `${index * 90}ms` }}>
-          <div className={cn('book relative w-24', place)} style={cloth([1, 0, 2][index])}>
-            <div className="book-paper" />
-            <div className="book-front" />
-          </div>
+    <div className={cn('flex items-end justify-center pb-4', className)}>
+      {books.map(({ place, book }, index) => (
+        <div key={place} className={cn('rise relative shrink-0', index === 1 && 'z-10')} style={{ animationDelay: `${index * 90}ms` }}>
+          <div className={cn(bookClassName, place)}>{book}</div>
         </div>
       ))}
     </div>

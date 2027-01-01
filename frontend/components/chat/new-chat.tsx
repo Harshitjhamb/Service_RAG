@@ -1,4 +1,4 @@
-import { BookCover, BookFan } from '@/components/book-cover'
+import { BookFan } from '@/components/book-cover'
 import { Button } from '@/components/ui/button'
 import type { Document, Section } from '@/lib/api'
 import { formatPages } from '@/lib/utils'
@@ -32,10 +32,8 @@ interface NewChatProps {
 export function NewChat({ document, sections, canAsk, onAsk, onOpenContents }: NewChatProps) {
   const chapters = mainChapters(sections ?? [])
   return (
-    <div className="mx-auto grid min-h-full max-w-3xl content-center gap-x-12 gap-y-7 px-4 py-10 md:grid-cols-[12.5rem_1fr] md:px-6">
-      <div key={document.id} className="book-item rise w-32 md:w-full">
-        <BookCover documentId={document.id} filename={document.filename} pages={document.page_count} />
-      </div>
+    <div className="mx-auto grid min-h-full max-w-4xl content-center gap-x-12 gap-y-7 px-4 py-10 md:px-6 lg:grid-cols-[18rem_1fr]">
+      <BookFan key={document.id} front={document} className="-space-x-10 self-center lg:-space-x-12" bookClassName="w-28 lg:w-40" />
       <div className="min-w-0">
         <h2 className="font-serif text-3xl font-semibold leading-tight tracking-tight">What would you like to know?</h2>
         <p className="mt-2 text-muted-foreground">Every answer shows the pages it is based on.</p>
