@@ -1,7 +1,10 @@
 """
-PageIndex Tree Generation Algorithm
+PageIndex Tree Generation Algorithm (Tier 4)
 Adapted from: https://github.com/VectifyAI/PageIndex
 Simplified for microservice architecture
+
+LLM-based and slow on large books. tree_builder only calls it when the deterministic
+tiers in toc_tiers find no usable structure.
 """
 
 import asyncio
@@ -13,13 +16,13 @@ import random
 from typing import List, Dict, Any, Tuple, Optional
 
 from utils import (
-    ChatGPT_API_async, count_tokens, extract_json, get_json_content,
-    write_node_id, get_page_tokens, add_node_text, add_node_text_with_labels,
+    ChatGPT_API_async, count_tokens, extract_json,
     add_preface_if_needed, post_processing, convert_physical_index_to_int,
-    list_to_tree, generate_summaries_for_structure, get_number_of_pages
 )
 
 logger = logging.getLogger(__name__)
+
+TITLE_CHECK_CONCURRENCY = 16
 
 
 # ============================================================================
@@ -204,8 +207,8 @@ Return JSON format:
 Return only JSON."""
 
     prompt += '\nDocument:\n' + part
-    response = await ChatGPT_API_async(model, prompt, api_key, max_retries)
-    return extract_json(response)
+    response = await ChatGPT_API_async(model, prompt, api_key)
+    return extract_json(response) or []  # {} means the reply was not JSON
 
 
 async def generate_toc_continue(toc_content: List[Dict], part: str, model: str, api_key: str) -> List[Dict]:
@@ -220,7 +223,7 @@ Return JSON format:
 Return only additional JSON entries."""
 
     prompt += '\nText:\n' + part + '\nPrevious structure:\n' + json.dumps(toc_content, indent=2)
-    response = await ChatGPT_API_async(model, prompt, api_key, max_retries)
+    response = await ChatGPT_API_async(model, prompt, api_key)
     return extract_json(response)
 
 
@@ -247,7 +250,7 @@ Return JSON:
 
 Return only JSON."""
 
-    response = await ChatGPT_API_async(model, prompt, api_key, max_retries)
+    response = await ChatGPT_API_async(model, prompt, api_key)
     response_json = extract_json(response)
     answer = response_json.get('answer', 'no')
     return {'list_index': item['list_index'], 'answer': answer, 'title': title, 'page_number': page_number}
@@ -261,12 +264,18 @@ async def check_title_appearance_in_start_concurrent(structure: List[Dict], page
         if item.get('physical_index') is None:
             item['appear_start'] = 'no'
 
+    limit = asyncio.Semaphore(TITLE_CHECK_CONCURRENCY)
+
+    async def check(title: str, page_text: str) -> str:
+        async with limit:
+            return await check_title_appearance_in_start(title, page_text, model, api_key)
+
     tasks = []
     valid_items = []
     for item in structure:
         if item.get('physical_index') is not None:
             page_text = page_list[item['physical_index'] - 1][0]
-            tasks.append(check_title_appearance_in_start(item['title'], page_text, model, api_key))
+            tasks.append(check(item['title'], page_text))
             valid_items.append(item)
 
     results = await asyncio.gather(*tasks, return_exceptions=True)
@@ -291,7 +300,7 @@ Return JSON:
 
 Return only JSON."""
 
-    response = await ChatGPT_API_async(model, prompt, api_key, max_retries)
+    response = await ChatGPT_API_async(model, prompt, api_key)
     response_json = extract_json(response)
     return response_json.get("start_begin", "no")
 
@@ -385,38 +394,25 @@ async def process_large_node_recursively(node: Dict, page_list: List[Tuple[str, 
 # Main Tree Parser
 # ============================================================================
 
-async def page_index_main(pdf_path: Any, config: Dict, api_key: str, progress_callback=None) -> Dict:
+async def page_index_main(page_list: List[Tuple[str, int]], config: Dict, api_key: str, progress_callback=None) -> List[Dict]:
     """
-    Main entry point for PageIndex tree generation.
+    Main entry point for LLM-based tree generation.
 
     Args:
-        pdf_path: Path to PDF file or BytesIO object
+        page_list: (text, token count) for every page
         config: Configuration dictionary with PageIndex settings
         api_key: OpenAI API key
         progress_callback: Optional async callback function for progress updates
 
     Returns:
-        Tree structure with nodes
+        List of root nodes, without node ids, text or summaries (tree_builder adds those)
     """
     model = config.get('model', 'gpt-4o-2024-11-20')
     toc_check_page_num = config.get('toc_check_page_num', 20)
     max_retry = config.get('max_retry', 3)
-    if_add_node_id = config.get('if_add_node_id', True)
-    if_add_node_summary = config.get('if_add_node_summary', False)
-    if_add_node_text = config.get('if_add_node_text', False)
 
     logger.info("Starting PageIndex tree generation...")
     logger.info(f"Using max_retry={max_retry}")
-
-    if progress_callback:
-        await progress_callback(35, "Extracting text from PDF pages...")
-
-    # Extract text and tokens from all pages
-    page_list = get_page_tokens(pdf_path, model=model, pdf_parser="PyPDF2")
-    logger.info(f"Extracted {len(page_list)} pages")
-
-    if progress_callback:
-        await progress_callback(40, f"Extracted {len(page_list)} pages from PDF")
 
     # Detect TOC
     if progress_callback:
@@ -488,61 +484,5 @@ async def page_index_main(pdf_path: Any, config: Dict, api_key: str, progress_ca
     ]
     await asyncio.gather(*tasks)
 
-    # Add node IDs
-    if if_add_node_id:
-        if progress_callback:
-            await progress_callback(75, "Adding unique node identifiers...")
-        write_node_id(toc_tree, 0)
-
-    # Add text to nodes
-    if progress_callback:
-        await progress_callback(78, "Adding text content to nodes...")
-
-    if if_add_node_text:
-        add_node_text(toc_tree, page_list)
-    else:
-        add_node_text_with_labels(toc_tree, page_list)
-
-    # Generate summaries
-    if if_add_node_summary:
-        logger.info("Generating node summaries...")
-        if progress_callback:
-            await progress_callback(82, "Generating AI summaries for each node...")
-        toc_tree = await generate_summaries_for_structure(toc_tree, model, api_key)
-
     logger.info("PageIndex tree generation complete!")
-
-    # Debug: Log tree structure
-    logger.info(f"Tree type: {type(toc_tree)}")
-    logger.info(f"Tree value: {toc_tree}")
-    if isinstance(toc_tree, dict):
-        logger.info(f"Tree keys: {toc_tree.keys()}")
-    elif isinstance(toc_tree, list):
-        logger.info(f"Tree list length: {len(toc_tree)}")
-        if toc_tree:
-            logger.info(f"First item type: {type(toc_tree[0])}")
-            logger.info(f"First item: {toc_tree[0]}")
-
-    # Count nodes in the tree structure
-    def count_nodes(tree):
-        """Recursively count all nodes in the tree"""
-        if not tree:
-            return 0
-        if isinstance(tree, dict):
-            count = 1  # Count this node
-            if 'nodes' in tree and tree['nodes']:
-                for child in tree['nodes']:
-                    count += count_nodes(child)
-            return count
-        elif isinstance(tree, list):
-            return sum(count_nodes(item) for item in tree)
-        return 0
-
-    num_nodes = count_nodes(toc_tree)
-    logger.info(f"Tree contains {num_nodes} nodes")
-
-    return {
-        'tree': toc_tree,
-        'num_pages': len(page_list),
-        'num_nodes': num_nodes
-    }
+    return toc_tree

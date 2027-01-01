@@ -2,9 +2,11 @@ from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from typing import Optional
-import pypdf
+import asyncio
+import pymupdf
 import httpx
 import os
+import threading
 import uuid
 
 app = FastAPI(title="Document Service", version="1.0.0")
@@ -19,6 +21,19 @@ app.add_middleware(
 
 UPLOAD_DIR = "uploads"
 os.makedirs(UPLOAD_DIR, exist_ok=True)
+
+# MuPDF is not thread-safe, and extraction runs in worker threads
+_mupdf_lock = threading.Lock()
+
+def extract_page_texts(file_path: str) -> list[str]:
+    """Extract the plain text of every page"""
+    with _mupdf_lock, pymupdf.open(file_path, filetype="pdf") as doc:
+        return [page.get_text() for page in doc]
+
+def extract_single_page(file_path: str, page_num: int) -> Optional[str]:
+    """Extract one page (1-based), or None if it does not exist"""
+    with _mupdf_lock, pymupdf.open(file_path, filetype="pdf") as doc:
+        return doc[page_num - 1].get_text() if 1 <= page_num <= len(doc) else None
 
 class ProcessedDocument(BaseModel):
     filename: str
@@ -55,24 +70,10 @@ async def upload_document(file: UploadFile = File(...)):
         f.write(content)
 
     try:
-        # Extract text from PDF
-        reader = pypdf.PdfReader(file_path)
-        page_count = len(reader.pages)
-
-        pages = []
-        total_chars = 0
-
-        for i, page in enumerate(reader.pages):
-            text = page.extract_text()
-            char_count = len(text)
-            total_chars += char_count
-
-            pages.append({
-                "page_number": i + 1,
-                "text": text,
-                "char_count": char_count,
-                "estimated_tokens": int(char_count / 4)  # Rough estimate
-            })
+        # Extract text from PDF, off the event loop so other requests keep flowing
+        texts = await asyncio.to_thread(extract_page_texts, file_path)
+        page_count = len(texts)
+        total_chars = sum(len(text) for text in texts)
 
         # Estimate total tokens
         estimated_tokens = int(total_chars / 4)
@@ -129,16 +130,11 @@ async def extract_document_text(doc_id: int):
             raise HTTPException(status_code=404, detail="PDF file not found")
 
         # Extract text
-        reader = pypdf.PdfReader(file_path)
-        pages = []
-
-        for i, page in enumerate(reader.pages):
-            text = page.extract_text()
-            pages.append({
-                "page_number": i + 1,
-                "text": text,
-                "char_count": len(text)
-            })
+        texts = await asyncio.to_thread(extract_page_texts, file_path)
+        pages = [
+            {"page_number": i + 1, "text": text, "char_count": len(text)}
+            for i, text in enumerate(texts)
+        ]
 
         return {
             "doc_id": doc_id,
@@ -162,13 +158,10 @@ async def get_page_text(doc_id: int, page_num: int):
         if not os.path.exists(file_path):
             raise HTTPException(status_code=404, detail="PDF file not found")
 
-        reader = pypdf.PdfReader(file_path)
+        text = await asyncio.to_thread(extract_single_page, file_path, page_num)
 
-        if page_num < 1 or page_num > len(reader.pages):
+        if text is None:
             raise HTTPException(status_code=400, detail="Invalid page number")
-
-        page = reader.pages[page_num - 1]
-        text = page.extract_text()
 
         return {
             "doc_id": doc_id,
