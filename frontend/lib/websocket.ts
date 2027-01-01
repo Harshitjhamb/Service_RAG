@@ -1,4 +1,5 @@
 import { io, Socket } from 'socket.io-client'
+import { AUTH_EXPIRED } from '@/lib/api'
 
 // ============================================================================
 // Types matching backend Chat Service
@@ -135,6 +136,10 @@ class WebSocketManager {
     this.socket.on('connect_error', (error) => {
       console.error('WebSocket: Connection error -', error.message)
       this.isConnecting = false
+      if (error.message === 'Please log in.') {
+        window.dispatchEvent(new Event(AUTH_EXPIRED))
+        return
+      }
       this.reconnectAttempts++
 
       if (this.reconnectAttempts >= this.maxReconnectAttempts) {
@@ -143,6 +148,10 @@ class WebSocketManager {
           message: 'Failed to connect to server after multiple attempts'
         })
       }
+    })
+
+    this.socket.on('auth:expired', () => {
+      window.dispatchEvent(new Event(AUTH_EXPIRED))
     })
 
     // Query events (PageIndex two-stage retrieval)

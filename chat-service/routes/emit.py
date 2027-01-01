@@ -1,13 +1,19 @@
 """Event emission endpoints for service-to-service communication"""
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, HTTPException, Request
 import logging
 
 logger = logging.getLogger(__name__)
 
+def internal_only(request: Request):
+    """Other services call http://chat-service; browsers only ever see localhost"""
+    if request.url.hostname != "chat-service":
+        raise HTTPException(status_code=404, detail="Not Found")
+
+
 # Router will be created with sio dependency
 def create_emit_router(sio):
     """Create emit router with Socket.IO instance"""
-    router = APIRouter(prefix="/emit", tags=["emit"])
+    router = APIRouter(prefix="/emit", tags=["emit"], dependencies=[Depends(internal_only)])
 
     @router.post("/tree-progress")
     async def emit_tree_progress(data: dict):

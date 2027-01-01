@@ -4,6 +4,7 @@ import httpx
 import asyncio
 import json
 from config import QUERY_SERVICE, STORAGE_SERVICE
+from session import is_logged_in
 
 logger = logging.getLogger(__name__)
 
@@ -21,6 +22,13 @@ async def handle_query(sio, sid, data):
     logger.info(f"Query from {sid}: {data.get('question', '')[:50]}...")
 
     try:
+        # A connection can outlive its login
+        session = await sio.get_session(sid)
+        if not await is_logged_in(session.get("token", "")):
+            await sio.emit('auth:expired', {}, to=sid)
+            await sio.disconnect(sid)
+            return
+
         # Validate data
         if not data.get("question"):
             await sio.emit('error', {

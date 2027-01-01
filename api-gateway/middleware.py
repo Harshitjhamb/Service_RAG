@@ -2,12 +2,40 @@
 Middleware for API Gateway
 """
 from fastapi import Request, Response
+from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
+import httpx
 import logging
 import time
 from typing import Callable
 
+from dependencies import ALLOWED_ORIGINS, current_user
+
 logger = logging.getLogger(__name__)
+
+PUBLIC_PATHS = ("/", "/health")
+PUBLIC_PREFIX = "/api/auth/"
+
+
+class AuthMiddleware(BaseHTTPMiddleware):
+    """Everything needs a login unless it is listed above, so new routes are protected by default"""
+    async def dispatch(self, request: Request, call_next: Callable) -> Response:
+        # Other websites must not be able to act through the user's browser.
+        origin = request.headers.get("origin")
+        if request.method not in ("GET", "HEAD", "OPTIONS") and origin and origin not in ALLOWED_ORIGINS:
+            return JSONResponse(status_code=403, content={"detail": "Requests from this site are not allowed."})
+
+        path = request.url.path
+        if path not in PUBLIC_PATHS and not path.startswith(PUBLIC_PREFIX):
+            try:
+                user = await current_user(request)
+            except httpx.HTTPError as e:
+                logger.error(f"Could not check the login session: {e}")
+                return JSONResponse(status_code=503, content={"detail": "Login is unavailable right now. Try again in a moment."})
+            if user is None:
+                return JSONResponse(status_code=401, content={"detail": "Please log in."})
+        return await call_next(request)
+
 
 class RequestLoggingMiddleware(BaseHTTPMiddleware):
     """Log all requests and responses with timing information"""

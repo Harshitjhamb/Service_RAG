@@ -10,6 +10,7 @@ A production-ready, reasoning-based Retrieval-Augmented Generation (RAG) system 
 - **Cross-reference resolution** for equations, figures and appendices.
 - **Iterative retrieval** that backtracks or checks adjacent sections when context is missing.
 - **Hybrid lookup** combining tree navigation with exact keyword search.
+- **Login** protecting your documents, chats and OpenAI key.
 
 ## Tech Stack
 
@@ -48,7 +49,25 @@ The system has nine services, each with a single responsibility: a frontend, an 
 | Chat | 8004 | Real-time streaming over WebSocket | FastAPI, Socket.IO |
 | Storage | 8005 | Documents, trees and conversations | FastAPI, SQLite |
 | Cache | 8006 | Query result caching with TTL | FastAPI, in-memory |
-| Settings | 8007 | API keys and configuration | FastAPI, encryption |
+| Settings | 8007 | Login, API keys and configuration | FastAPI, encryption |
+
+Only the frontend, gateway and chat ports are open, and only on the computer running Docker. The other services are reachable only from inside Docker.
+
+## Login
+
+The first visit to http://localhost:3000 asks you to create an account. Sign-up closes after that, because anyone with an account can read every document and spend your OpenAI credit.
+
+- The gateway and the chat connection refuse every request without a login. Only `/health`, the gateway's status page and the login endpoints are public.
+- Passwords are stored as salted scrypt hashes. Five failed logins in a row pause logins for a minute.
+- A login lasts seven days. Its token is kept in an HttpOnly, SameSite cookie, and only a hash of it is stored.
+
+If you forget the password, this sets a new one and logs out every session:
+
+```
+docker exec -it service_rag-settings python reset_password.py
+```
+
+Before putting the app on the internet, serve it over HTTPS, replace the development servers, and update the allowed origins in `api-gateway/dependencies.py` and `chat-service/config.py`.
 
 ## How It Works
 
@@ -67,7 +86,7 @@ The tree is then enriched with node summaries and cross-reference links, saved, 
 
 Only Tier 4 and the optional AI summaries (`if_add_node_summary`) need an OpenAI key. Other summaries are extracted from the text.
 
-Scanned PDFs need OCR first. Run Marker with `--paginate_output` and send its output as `marker_markdown`, along with `doc_id`, to the Tree Service's `POST /generate`.
+Scanned PDFs need OCR first. Run Marker with `--paginate_output` and send its output as `marker_markdown`, along with `doc_id`, to the Tree Service's `POST /generate`. That service is only reachable from inside Docker.
 
 Documents indexed by an earlier version keep their old tree until you call `POST /api/trees/generate/{doc_id}` again.
 
@@ -89,7 +108,7 @@ Optional Query Service environment variables:
 
 ## Tests
 
-With a service's requirements installed, run this from `tree-service/` or `query-service/`:
+With a service's requirements installed, run this from `api-gateway/`, `chat-service/`, `query-service/`, `settings-service/` or `tree-service/`. The gateway's tests also need the settings service's requirements.
 
 ```
 python -m unittest discover -s tests

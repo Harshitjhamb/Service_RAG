@@ -10,10 +10,50 @@ const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
 const api = axios.create({
   baseURL: API_BASE_URL,
   timeout: 120000, // 2 minutes for long operations
+  withCredentials: true, // send the login cookie
   headers: {
     'Content-Type': 'application/json',
   },
 })
+
+// ============================================================================
+// Auth API
+// ============================================================================
+
+/** Window event fired when the server no longer accepts the login */
+export const AUTH_EXPIRED = 'auth:expired'
+
+export interface AuthStatus {
+  setup_needed: boolean
+  username: string | null
+}
+
+export const authApi = {
+  /**
+   * Who is logged in, and whether the account still has to be created
+   */
+  getStatus: async (): Promise<AuthStatus> => {
+    const response = await api.get<AuthStatus>('/api/auth/status')
+    return response.data
+  },
+
+  /**
+   * Create the one account and log in
+   */
+  setup: async (username: string, password: string): Promise<{ username: string }> => {
+    const response = await api.post('/api/auth/setup', { username, password })
+    return response.data
+  },
+
+  login: async (username: string, password: string): Promise<{ username: string }> => {
+    const response = await api.post('/api/auth/login', { username, password })
+    return response.data
+  },
+
+  logout: async (): Promise<void> => {
+    await api.post('/api/auth/logout')
+  },
+}
 
 // ============================================================================
 // Documents API
@@ -359,6 +399,9 @@ api.interceptors.response.use(
       // Server responded with error
       const message = error.response.data?.detail || error.response.data?.message || error.message
       console.error('API Error:', message)
+      if (error.response.status === 401 && !error.config?.url?.startsWith('/api/auth/')) {
+        window.dispatchEvent(new Event(AUTH_EXPIRED))
+      }
       throw new Error(message)
     } else if (error.request) {
       // Request made but no response

@@ -1,6 +1,7 @@
 import type { Metadata } from 'next'
 import { Inter } from 'next/font/google'
 import './globals.css'
+import { AuthGate } from '@/components/auth/auth-gate'
 import { Providers } from '@/components/providers'
 import { Toaster } from 'react-hot-toast'
 
@@ -21,7 +22,7 @@ export default function RootLayout({
     <html lang="en" suppressHydrationWarning>
       <body className={inter.className}>
         <Providers>
-          {children}
+          <AuthGate>{children}</AuthGate>
           <Toaster
             position="bottom-right"
             toastOptions={{

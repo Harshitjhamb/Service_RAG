@@ -5,10 +5,12 @@ Refactored with modular routes for better maintainability
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 import os
+from auth import init_auth_tables
 from database import init_db
 
 # Import routes
 from routes.health import router as health_router
+from routes.auth import router as auth_router
 from routes.api_keys import router as api_keys_router
 from routes.settings import router as settings_router
 from routes.usage import router as usage_router
@@ -31,10 +33,12 @@ async def startup():
     """Initialize database on startup"""
     os.makedirs('data', exist_ok=True)
     init_db()
+    init_auth_tables()
 
 
 # Include routers
 app.include_router(health_router)
+app.include_router(auth_router)
 app.include_router(api_keys_router)
 app.include_router(settings_router)
 app.include_router(usage_router)

@@ -13,11 +13,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
 import logging
 
-from dependencies import service_registry
-from middleware import RequestLoggingMiddleware, ErrorHandlingMiddleware
+from dependencies import ALLOWED_ORIGINS, auth_client, service_registry
+from middleware import AuthMiddleware, RequestLoggingMiddleware, ErrorHandlingMiddleware
 
 # Import routers
-from routers import health, documents, trees, queries, chat, settings, conversations, cache
+from routers import auth, health, documents, trees, queries, chat, settings, conversations, cache
 
 # Configure logging
 logging.basicConfig(
@@ -48,6 +48,7 @@ async def lifespan(app: FastAPI):
     # Shutdown: Close all connections
     logger.info("Shutting down API Gateway")
     await service_registry.close_all()
+    await auth_client.aclose()
 
 
 # Initialize FastAPI with lifespan
@@ -58,14 +59,15 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-# Add middleware (order matters!)
+# Add middleware (order matters! The last one added runs first)
+app.add_middleware(AuthMiddleware)
 app.add_middleware(ErrorHandlingMiddleware)
 app.add_middleware(RequestLoggingMiddleware)
 
 # Configure CORS
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://frontend:3000"],
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -90,6 +92,7 @@ async def root():
     }
 
 
+app.include_router(auth.router)
 app.include_router(health.router)
 app.include_router(documents.router)
 app.include_router(trees.router)

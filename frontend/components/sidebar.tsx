@@ -1,6 +1,8 @@
 'use client'
 
 import { useState } from 'react'
+import toast from 'react-hot-toast'
+import { useAuth } from '@/components/auth/auth-gate'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
@@ -14,6 +16,7 @@ import {
   ChevronRight,
   Clock,
   Star,
+  LogOut,
 } from 'lucide-react'
 
 interface Conversation {
@@ -39,6 +42,7 @@ export function Sidebar({
   onDocumentSelect,
   onSettingsClick,
 }: SidebarProps) {
+  const { username, logout } = useAuth()
   const [isCollapsed, setIsCollapsed] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   // TODO: Load conversations from backend when chat service is implemented
@@ -213,6 +217,16 @@ export function Sidebar({
         >
           <Settings size={18} className={cn(!isCollapsed && 'mr-2')} />
           {!isCollapsed && 'Settings'}
+        </Button>
+        <Button
+          variant="ghost"
+          className={cn('w-full justify-start', isCollapsed && 'justify-center')}
+          title={`Logged in as ${username}`}
+          aria-label="Log out"
+          onClick={() => logout().catch((error) => toast.error(error.message))}
+        >
+          <LogOut size={18} className={cn('shrink-0', !isCollapsed && 'mr-2')} />
+          {!isCollapsed && <span className="truncate">Log out ({username})</span>}
         </Button>
       </div>
     </aside>
