@@ -10,10 +10,86 @@ const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
 const api = axios.create({
   baseURL: API_BASE_URL,
   timeout: 120000, // 2 minutes for long operations
+  withCredentials: true, // send the login cookie
   headers: {
     'Content-Type': 'application/json',
   },
 })
+
+// ============================================================================
+// Auth API
+// ============================================================================
+
+/** Window event fired when the server no longer accepts the login */
+export const AUTH_EXPIRED = 'auth:expired'
+
+export interface User {
+  id: number
+  username: string
+  is_admin: boolean // may change the settings everyone shares, such as the model
+  has_security_question: boolean
+}
+
+export interface AuthStatus {
+  has_accounts: boolean
+  user: User | null
+}
+
+interface SecurityQuestion {
+  question: string
+  answer: string
+}
+
+export const authApi = {
+  /**
+   * Who is logged in, and whether anyone has signed up yet
+   */
+  getStatus: async (): Promise<AuthStatus> => {
+    const response = await api.get<AuthStatus>('/api/auth/status')
+    return response.data
+  },
+
+  signUp: async (form: SecurityQuestion & { username: string; password: string }): Promise<User> => {
+    const response = await api.post<User>('/api/auth/signup', form)
+    return response.data
+  },
+
+  login: async (username: string, password: string): Promise<User> => {
+    const response = await api.post<User>('/api/auth/login', { username, password })
+    return response.data
+  },
+
+  /**
+   * Forgotten password, step 1: the question to answer
+   */
+  getSecurityQuestion: async (username: string): Promise<string> => {
+    const response = await api.post<{ question: string }>('/api/auth/forgot-password', { username })
+    return response.data.question
+  },
+
+  /**
+   * Forgotten password, step 2: set a new one and log in
+   */
+  resetPassword: async (form: { username: string; answer: string; password: string }): Promise<User> => {
+    const response = await api.post<User>('/api/auth/reset-password', form)
+    return response.data
+  },
+
+  changePassword: async (currentPassword: string, newPassword: string): Promise<void> => {
+    await api.post('/api/auth/change-password', { current_password: currentPassword, new_password: newPassword })
+  },
+
+  /**
+   * Replacing a question needs the current password. Choosing the first one does not.
+   */
+  setSecurityQuestion: async (form: SecurityQuestion & { password?: string }): Promise<void> => {
+    await api.post('/api/auth/security-question', form)
+  },
+
+  logout: async (): Promise<void> => {
+    await api.post('/api/auth/logout')
+  },
+}
 
 // ============================================================================
 // Documents API
@@ -27,6 +103,7 @@ export interface Document {
   size: number  // API returns size not file_size
   page_count?: number  // API returns page_count not num_pages
   status: 'uploaded' | 'processing' | 'indexed' | 'error'
+  tree_id: number | null
 }
 
 export const documentsApi = {
@@ -135,14 +212,13 @@ export const treeApi = {
 // ============================================================================
 
 export interface TreeSettings {
-  model: string
   toc_check_page_num: number
   max_page_num_each_node: number
   max_token_num_each_node: number
+  max_tree_depth: number
+  max_retry: number
   if_add_node_id: boolean
   if_add_node_summary: boolean
-  if_add_doc_description: boolean
-  if_add_node_text: boolean
 }
 
 export interface QuerySettings {
@@ -157,30 +233,6 @@ export interface ModelConfig {
 }
 
 export const settingsApi = {
-  /**
-   * Verify OpenAI API key
-   */
-  verifyKey: async (key: string): Promise<{ valid: boolean; message: string }> => {
-    const response = await api.post('/api/settings/verify-key', { key })
-    return response.data
-  },
-
-  /**
-   * Save OpenAI API key
-   */
-  saveKey: async (key: string): Promise<{ success: boolean; partial_key: string }> => {
-    const response = await api.post('/api/settings/save-key', { key })
-    return response.data
-  },
-
-  /**
-   * Get key status (without revealing the key)
-   */
-  getKeyStatus: async (): Promise<{ has_key: boolean; partial_key?: string }> => {
-    const response = await api.get('/api/settings/key-status')
-    return response.data
-  },
-
   /**
    * Get tree generation settings
    */
@@ -276,26 +328,25 @@ export const queryApi = {
 
 export interface Message {
   id: number
-  conversation_id: number
   role: 'user' | 'assistant'
   content: string
-  tokens: number
-  cost: number
-  metadata?: string
+  tokens: number | null
+  cost: number | null
+  metadata: { citations: Citation[]; cached: boolean; relevant_nodes: string[] } | null
   created_at: string
 }
 
 export interface Conversation {
   id: number
   title: string
+  doc_id: number | null
   created_at: string
   updated_at: string
-  message_count?: number
 }
 
 export const conversationsApi = {
   /**
-   * Get all conversations
+   * Get all conversations that have messages, latest first
    */
   getAll: async (): Promise<Conversation[]> => {
     const response = await api.get<{ conversations: Conversation[] }>('/api/conversations')
@@ -313,8 +364,8 @@ export const conversationsApi = {
   /**
    * Create a new conversation
    */
-  create: async (title: string): Promise<Conversation> => {
-    const response = await api.post<Conversation>('/api/conversations', { title })
+  create: async (title: string, docId: number): Promise<Conversation> => {
+    const response = await api.post<Conversation>('/api/conversations', { title, doc_id: docId })
     return response.data
   },
 
@@ -359,6 +410,9 @@ api.interceptors.response.use(
       // Server responded with error
       const message = error.response.data?.detail || error.response.data?.message || error.message
       console.error('API Error:', message)
+      if (error.response.status === 401 && error.config?.url !== '/api/auth/login') {
+        window.dispatchEvent(new Event(AUTH_EXPIRED))
+      }
       throw new Error(message)
     } else if (error.request) {
       // Request made but no response

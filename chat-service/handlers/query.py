@@ -2,10 +2,25 @@
 import logging
 import httpx
 import asyncio
-import json
 from config import QUERY_SERVICE, STORAGE_SERVICE
+from session import current_user, owner_of
 
 logger = logging.getLogger(__name__)
+
+
+async def save_message(conversation_id, **message):
+    """Add a message to the chat history. Returns its id, or None if that failed."""
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.post(
+                f"{STORAGE_SERVICE}/conversations/{conversation_id}/messages", json=message
+            )
+            response.raise_for_status()
+            return response.json()["id"]
+    except httpx.HTTPError as e:
+        logger.error(f"Failed to save a message in conversation {conversation_id}: {e}")
+        return None
+
 
 async def handle_query(sio, sid, data):
     """
@@ -21,6 +36,14 @@ async def handle_query(sio, sid, data):
     logger.info(f"Query from {sid}: {data.get('question', '')[:50]}...")
 
     try:
+        # A connection can outlive its login
+        session = await sio.get_session(sid)
+        user = await current_user(session.get("token", ""))
+        if user is None:
+            await sio.emit('auth:expired', {}, to=sid)
+            await sio.disconnect(sid)
+            return
+
         # Validate data
         if not data.get("question"):
             await sio.emit('error', {
@@ -34,12 +57,24 @@ async def handle_query(sio, sid, data):
             }, to=sid)
             return
 
-        conversation_id = data.get("conversation_id")
-        if not conversation_id:
+        if not data.get("conversation_id"):
             await sio.emit('error', {
                 'message': 'Conversation ID is required'
             }, to=sid)
             return
+
+        document_id, conversation_id = int(data["document_id"]), int(data["conversation_id"])
+        for kind, item_id in (("documents", document_id), ("conversations", conversation_id)):
+            if await owner_of(kind, item_id) != user["id"]:
+                await sio.emit('query:error', {
+                    'message': f'This {kind[:-1]} was not found.',
+                    'conversation_id': conversation_id
+                }, to=sid)
+                return
+
+        await save_message(
+            conversation_id, role="user", content=data["question"], doc_id=document_id
+        )
 
         # Emit query started
         await sio.emit('query:started', {
@@ -53,7 +88,7 @@ async def handle_query(sio, sid, data):
                 f"{QUERY_SERVICE}/query",
                 json={
                     "question": data["question"],
-                    "document_id": data["document_id"],
+                    "document_id": document_id,
                     "use_cache": data.get("use_cache", True),
                     "include_citations": data.get("include_citations", True)
                 }
@@ -61,6 +96,18 @@ async def handle_query(sio, sid, data):
 
             if response.status_code == 200:
                 result = response.json()
+                answer_text = result["answer"]
+
+                # Save before streaming, so closing the page does not lose the answer
+                metadata = {
+                    'citations': result.get("citations", []),
+                    'cached': result.get("cached", False),
+                    'relevant_nodes': result.get("relevant_nodes", [])
+                }
+                message_id = await save_message(
+                    conversation_id, role="assistant", content=answer_text,
+                    tokens=result["tokens_used"], cost=result["cost"], metadata=metadata
+                )
 
                 # Stream thinking process character by character
                 if result.get("thinking"):
@@ -82,7 +129,6 @@ async def handle_query(sio, sid, data):
                     await asyncio.sleep(0.3)  # Brief pause before answer
 
                 # Stream answer character by character
-                answer_text = result["answer"]
                 for i in range(0, len(answer_text), 3):  # Stream 3 chars at a time
                     chunk = answer_text[i:i+3]
                     await sio.emit('query:answer_stream', {
@@ -93,45 +139,14 @@ async def handle_query(sio, sid, data):
 
                 # Emit completion with metadata
                 await sio.emit('query:answer_complete', {
+                    **metadata,
+                    'message_id': message_id,  # None if it could not be saved
+                    'answer': answer_text,
                     'question': result["question"],
-                    'citations': result.get("citations", []),
                     'tokens_used': result["tokens_used"],
                     'cost': result["cost"],
-                    'cached': result.get("cached", False),
-                    'relevant_nodes': result.get("relevant_nodes", []),
                     'conversation_id': conversation_id
                 }, to=sid)
-
-                # Save message to storage
-                try:
-                    # Save user message
-                    await client.post(
-                        f"{STORAGE_SERVICE}/conversations/{conversation_id}/messages",
-                        json={
-                            "role": "user",
-                            "content": data["question"],
-                            "tokens": 0,  # Will be calculated in storage service
-                            "cost": 0.0
-                        }
-                    )
-
-                    # Save assistant message
-                    await client.post(
-                        f"{STORAGE_SERVICE}/conversations/{conversation_id}/messages",
-                        json={
-                            "role": "assistant",
-                            "content": result["answer"],
-                            "tokens": result["tokens_used"],
-                            "cost": result["cost"],
-                            "metadata": json.dumps({
-                                "citations": result.get("citations", []),
-                                "cached": result.get("cached", False),
-                                "relevant_nodes": result.get("relevant_nodes", [])
-                            })
-                        }
-                    )
-                except Exception as e:
-                    logger.warning(f"Failed to save messages: {e}")
 
                 # Emit completion
                 await sio.emit('query:completed', {

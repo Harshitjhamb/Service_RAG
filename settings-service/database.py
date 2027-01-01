@@ -1,18 +1,14 @@
 """Database initialization and helpers"""
 import sqlite3
 
+import config
+
 def init_db():
     """Initialize database tables"""
     conn = sqlite3.connect('data/settings.db')
-    conn.execute('''
-        CREATE TABLE IF NOT EXISTS api_keys (
-            service TEXT PRIMARY KEY,
-            encrypted_key TEXT NOT NULL,
-            partial_key TEXT NOT NULL,
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            last_verified TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        )
-    ''')
+    # Earlier versions saved the OpenAI key here. Remove that copy once .env has one.
+    if config.OPENAI_API_KEY:
+        conn.execute("DROP TABLE IF EXISTS api_keys")
     conn.execute('''
         CREATE TABLE IF NOT EXISTS configurations (
             category TEXT PRIMARY KEY,
@@ -32,9 +28,3 @@ def init_db():
     ''')
     conn.commit()
     conn.close()
-
-def mask_key(key: str) -> str:
-    """Mask API key for display (show first 7 and last 4 chars)"""
-    if len(key) > 11:
-        return f"{key[:7]}...{key[-4:]}"
-    return "***"

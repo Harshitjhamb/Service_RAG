@@ -176,11 +176,11 @@ export function TreeViewer({ open, onOpenChange, documentId, documentName }: Tre
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-4xl h-[85vh] flex flex-col p-0">
         <DialogHeader className="px-6 pt-6 pb-4 border-b">
-          <div className="flex items-start justify-between gap-4">
+          <div className="flex flex-wrap items-start justify-between gap-4 pr-8">
             <div className="flex-1 min-w-0">
               <DialogTitle className="text-xl flex items-center gap-2">
                 <FileText className="w-5 h-5 text-primary" />
-                <span className="truncate">Document Tree</span>
+                <span className="truncate">Document tree</span>
               </DialogTitle>
               <DialogDescription className="mt-1.5 truncate">
                 {documentName}
@@ -196,7 +196,7 @@ export function TreeViewer({ open, onOpenChange, documentId, documentName }: Tre
                   onClick={expandAll}
                   className="text-xs"
                 >
-                  Expand All
+                  Expand all
                 </Button>
                 <Button
                   variant="outline"
@@ -204,7 +204,7 @@ export function TreeViewer({ open, onOpenChange, documentId, documentName }: Tre
                   onClick={collapseAll}
                   className="text-xs"
                 >
-                  Collapse All
+                  Collapse all
                 </Button>
               </div>
             )}

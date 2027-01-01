@@ -1,8 +1,8 @@
 from fastapi import APIRouter, HTTPException
-from datetime import datetime
+import json
 import time
 
-from models import Message, ConversationCreate
+from models import MessageCreate, ConversationCreate
 from database import get_db_connection
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
@@ -18,9 +18,9 @@ async def create_conversation(conv: ConversationCreate):
     cursor = conn.cursor()
 
     cursor.execute('''
-        INSERT INTO conversations (id, title, doc_id)
-        VALUES (?, ?, ?)
-    ''', (conv_id, conv.title, conv.doc_id))
+        INSERT INTO conversations (id, owner_id, title, doc_id)
+        VALUES (?, ?, ?, ?)
+    ''', (conv_id, conv.owner_id, conv.title, conv.doc_id))
 
     conn.commit()
 
@@ -43,23 +43,24 @@ async def create_conversation(conv: ConversationCreate):
 
 
 @router.get("")
-async def list_conversations():
-    """List all conversations"""
+async def list_conversations(owner_id: int):
+    """List one user's conversations that have messages, latest first"""
     conn = get_db_connection()
     cursor = conn.cursor()
 
     results = cursor.execute('''
         SELECT id, title, doc_id, created_at, updated_at
         FROM conversations
-        ORDER BY updated_at DESC
-    ''').fetchall()
+        WHERE owner_id = ? AND EXISTS (SELECT 1 FROM messages WHERE conversation_id = conversations.id)
+        ORDER BY updated_at DESC, id DESC
+    ''', (owner_id,)).fetchall()
 
     conn.close()
 
     conversations = []
     for row in results:
         conversations.append({
-            "id": row[0],
+            "id": int(row[0]),
             "title": row[1],
             "doc_id": row[2],
             "created_at": row[3],
@@ -77,7 +78,7 @@ async def get_conversation(conv_id: str):
 
     # Get conversation
     conv = cursor.execute('''
-        SELECT id, title, doc_id, created_at, updated_at
+        SELECT id, title, doc_id, created_at, updated_at, owner_id
         FROM conversations
         WHERE id = ?
     ''', (conv_id,)).fetchone()
@@ -88,20 +89,21 @@ async def get_conversation(conv_id: str):
 
     # Get messages
     messages = cursor.execute('''
-        SELECT id, role, content, tokens, cost, created_at
+        SELECT id, role, content, tokens, cost, created_at, metadata
         FROM messages
         WHERE conversation_id = ?
-        ORDER BY created_at ASC
+        ORDER BY id
     ''', (conv_id,)).fetchall()
 
     conn.close()
 
     return {
-        "id": conv[0],
+        "id": int(conv[0]),
         "title": conv[1],
         "doc_id": conv[2],
         "created_at": conv[3],
         "updated_at": conv[4],
+        "owner_id": conv[5],
         "messages": [
             {
                 "id": msg[0],
@@ -109,7 +111,8 @@ async def get_conversation(conv_id: str):
                 "content": msg[2],
                 "tokens": msg[3],
                 "cost": msg[4],
-                "created_at": msg[5]
+                "created_at": msg[5],
+                "metadata": json.loads(msg[6]) if msg[6] else None
             }
             for msg in messages
         ]
@@ -117,24 +120,28 @@ async def get_conversation(conv_id: str):
 
 
 @router.post("/{conv_id}/messages")
-async def add_message(conv_id: str, msg: Message):
+async def add_message(conv_id: str, msg: MessageCreate):
     """Add a message to conversation"""
     conn = get_db_connection()
     cursor = conn.cursor()
 
-    # Add message
+    # Move the conversation to the top and remember its latest document
     cursor.execute('''
-        INSERT INTO messages (conversation_id, role, content, tokens, cost)
-        VALUES (?, ?, ?, ?, ?)
-    ''', (conv_id, msg.role, msg.content, msg.tokens, msg.cost))
+        UPDATE conversations
+        SET updated_at = CURRENT_TIMESTAMP, doc_id = COALESCE(?, doc_id)
+        WHERE id = ?
+    ''', (msg.doc_id, conv_id))
+    if not cursor.rowcount:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Conversation not found")
+
+    cursor.execute('''
+        INSERT INTO messages (conversation_id, role, content, tokens, cost, metadata)
+        VALUES (?, ?, ?, ?, ?, ?)
+    ''', (conv_id, msg.role, msg.content, msg.tokens, msg.cost,
+          json.dumps(msg.metadata) if msg.metadata else None))
 
     msg_id = cursor.lastrowid
-
-    # Update conversation updated_at
-    cursor.execute(
-        "UPDATE conversations SET updated_at = ? WHERE id = ?",
-        (datetime.now(), conv_id)
-    )
 
     conn.commit()
     conn.close()

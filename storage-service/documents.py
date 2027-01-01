@@ -17,9 +17,9 @@ async def create_document(doc: Document):
     cursor = conn.cursor()
 
     cursor.execute('''
-        INSERT INTO documents (filename, file_path, size, page_count, status)
-        VALUES (?, ?, ?, ?, ?)
-    ''', (doc.filename, doc.file_path, doc.size, doc.page_count, doc.status))
+        INSERT INTO documents (owner_id, filename, file_path, size, page_count, status)
+        VALUES (?, ?, ?, ?, ?, ?)
+    ''', (doc.owner_id, doc.filename, doc.file_path, doc.size, doc.page_count, doc.status))
 
     doc_id = cursor.lastrowid
     conn.commit()
@@ -29,16 +29,17 @@ async def create_document(doc: Document):
 
 
 @router.get("")
-async def list_documents():
-    """List all documents"""
+async def list_documents(owner_id: int):
+    """List one user's documents"""
     conn = get_db_connection()
     cursor = conn.cursor()
 
     results = cursor.execute('''
         SELECT id, filename, file_path, size, page_count, status, created_at, processed_at, tree_id
         FROM documents
+        WHERE owner_id = ?
         ORDER BY created_at DESC
-    ''').fetchall()
+    ''', (owner_id,)).fetchall()
 
     conn.close()
 
@@ -66,7 +67,7 @@ async def get_document(doc_id: int):
     cursor = conn.cursor()
 
     result = cursor.execute('''
-        SELECT id, filename, file_path, size, page_count, status, created_at, processed_at, tree_id
+        SELECT id, filename, file_path, size, page_count, status, created_at, processed_at, tree_id, owner_id
         FROM documents
         WHERE id = ?
     ''', (doc_id,)).fetchone()
@@ -85,7 +86,8 @@ async def get_document(doc_id: int):
         "status": result[5],
         "created_at": result[6],
         "processed_at": result[7],
-        "tree_id": result[8]
+        "tree_id": result[8],
+        "owner_id": result[9]
     }
 
 

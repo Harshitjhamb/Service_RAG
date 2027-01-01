@@ -10,6 +10,13 @@ import logging
 logger = logging.getLogger(__name__)
 
 
+def is_outage(exception_type, exception) -> bool:
+    """A missing item or a refused request is an answer, not an outage, so it must not cut off everyone else"""
+    if isinstance(exception, httpx.HTTPStatusError):
+        return exception.response.status_code >= 500
+    return issubclass(exception_type, httpx.HTTPError)
+
+
 class ServiceClient:
     """HTTP client with retry logic and circuit breaker for microservice communication"""
     def __init__(
@@ -54,7 +61,7 @@ class ServiceClient:
             f"{timeout}s timeout"
         )
 
-    @circuit(failure_threshold=5, recovery_timeout=60, expected_exception=httpx.HTTPError)
+    @circuit(failure_threshold=5, recovery_timeout=60, expected_exception=is_outage)
     async def get(self, path: str, **kwargs) -> httpx.Response:
         """GET request with circuit breaker"""
         try:
@@ -69,7 +76,7 @@ class ServiceClient:
             logger.error(f"[{self.service_name}] Unexpected error: {str(e)}")
             raise
 
-    @circuit(failure_threshold=5, recovery_timeout=60, expected_exception=httpx.HTTPError)
+    @circuit(failure_threshold=5, recovery_timeout=60, expected_exception=is_outage)
     async def post(self, path: str, **kwargs) -> httpx.Response:
         """POST request with circuit breaker"""
         try:
@@ -84,7 +91,7 @@ class ServiceClient:
             logger.error(f"[{self.service_name}] Unexpected error: {str(e)}")
             raise
 
-    @circuit(failure_threshold=5, recovery_timeout=60, expected_exception=httpx.HTTPError)
+    @circuit(failure_threshold=5, recovery_timeout=60, expected_exception=is_outage)
     async def delete(self, path: str, **kwargs) -> httpx.Response:
         """DELETE request with circuit breaker"""
         try:
@@ -99,7 +106,7 @@ class ServiceClient:
             logger.error(f"[{self.service_name}] Unexpected error: {str(e)}")
             raise
 
-    @circuit(failure_threshold=5, recovery_timeout=60, expected_exception=httpx.HTTPError)
+    @circuit(failure_threshold=5, recovery_timeout=60, expected_exception=is_outage)
     async def patch(self, path: str, **kwargs) -> httpx.Response:
         """PATCH request with circuit breaker"""
         try:

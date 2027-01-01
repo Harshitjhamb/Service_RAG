@@ -3,38 +3,23 @@
 import { useState, useCallback, useEffect } from 'react'
 import { useDropzone } from 'react-dropzone'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Input } from '@/components/ui/input'
 import { Progress } from '@/components/ui/progress'
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
-import {
   FileText,
-  Upload,
-  Search,
-  Grid,
+  LayoutGrid,
   List,
-  Trash2,
-  Play,
-  CheckCircle,
-  Clock,
-  XCircle,
+  ListTree,
   Loader2,
-  TreePine,
+  MessageSquare,
   RefreshCw,
-  AlertTriangle,
-  Eye,
+  Search,
+  Trash2,
+  Upload,
 } from 'lucide-react'
-import { cn, formatBytes, formatDate } from '@/lib/utils'
-import { documentsApi, treeApi, type Document as ApiDocument } from '@/lib/api'
+import { cn, formatBytes, formatDate, parseUtc } from '@/lib/utils'
+import { documentsApi, treeApi } from '@/lib/api'
 import { useDocumentUpdates } from '@/hooks/use-document-updates'
 import { TreeViewer } from './tree-viewer'
 import toast from 'react-hot-toast'
@@ -50,10 +35,22 @@ interface Document {
   progress?: number
 }
 
+const STATUS = {
+  uploaded: { label: 'No tree yet', color: 'text-muted-foreground' },
+  processing: { label: 'Processing', color: 'text-amber-700 dark:text-amber-400' },
+  indexed: { label: 'Ready to chat', color: 'text-green-700 dark:text-green-400' },
+  error: { label: 'Failed', color: 'text-destructive' },
+}
+
+const VIEW_MODES = [
+  { mode: 'grid', label: 'Grid view', Icon: LayoutGrid },
+  { mode: 'list', label: 'List view', Icon: List },
+] as const
+
 interface DocumentsPanelProps {
   selectedDocument: string | null
   onDocumentSelect: (docId: string) => void
-  onStartChat: () => void
+  onStartChat: (docId: string) => void
 }
 
 export function DocumentsPanel({
@@ -66,7 +63,6 @@ export function DocumentsPanel({
   const [searchQuery, setSearchQuery] = useState('')
   const [isLoading, setIsLoading] = useState(true)
   const [generatingTreeFor, setGeneratingTreeFor] = useState<Set<number>>(new Set())
-  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
   const [documentToDelete, setDocumentToDelete] = useState<Document | null>(null)
   const [treeViewerOpen, setTreeViewerOpen] = useState(false)
   const [treeViewerDocument, setTreeViewerDocument] = useState<{ id: number; name: string } | null>(null)
@@ -157,7 +153,7 @@ export function DocumentsPanel({
         id: d.id,
         name: d.filename,
         size: d.size,
-        uploadDate: new Date(d.created_at),
+        uploadDate: parseUtc(d.created_at),
         status: d.status,
         pageCount: d.page_count,
         treeGenerated: !!d.tree_id,
@@ -208,20 +204,11 @@ export function DocumentsPanel({
     }
   }
 
-  const handleDeleteClick = (doc: Document) => {
-    setDocumentToDelete(doc)
-    setDeleteDialogOpen(true)
-  }
-
-  const handleDeleteConfirm = async () => {
-    if (!documentToDelete) return
-
+  const deleteDocument = async (doc: Document) => {
     try {
-      await documentsApi.delete(documentToDelete.id)
-      setDocuments((prev) => prev.filter((doc) => doc.id !== documentToDelete.id))
-      toast.success('Document deleted successfully')
-      setDeleteDialogOpen(false)
-      setDocumentToDelete(null)
+      await documentsApi.delete(doc.id)
+      setDocuments((prev) => prev.filter((other) => other.id !== doc.id))
+      toast.success('Document deleted')
     } catch (error: any) {
       console.error('Error deleting document:', error)
       toast.error(error.message || 'Failed to delete document')
@@ -245,341 +232,118 @@ export function DocumentsPanel({
     doc.name.toLowerCase().includes(searchQuery.toLowerCase())
   )
 
-  const getStatusIcon = (status: Document['status']) => {
-    switch (status) {
-      case 'indexed':
-        return <CheckCircle className="h-4 w-4 text-green-500" />
-      case 'processing':
-        return <Loader2 className="h-4 w-4 animate-spin text-yellow-500" />
-      case 'error':
-        return <XCircle className="h-4 w-4 text-red-500" />
-      default:
-        return <Clock className="h-4 w-4 text-gray-500" />
-    }
-  }
-
   return (
     <div className="flex h-full flex-col">
-      {/* Header */}
-      <div className="border-b px-6 py-4">
-        <div className="flex items-center justify-between">
-          <div>
-            <h1 className="text-xl font-semibold">Documents</h1>
-            <p className="text-sm text-muted-foreground">
-              {documents.length} documents uploaded
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <Button variant="outline" size="icon" onClick={loadDocuments} disabled={isLoading}>
-              <RefreshCw className={cn('h-4 w-4', isLoading && 'animate-spin')} />
-            </Button>
-            <Button
-              variant={viewMode === 'grid' ? 'default' : 'outline'}
-              size="icon"
-              onClick={() => setViewMode('grid')}
-            >
-              <Grid size={18} />
-            </Button>
-            <Button
-              variant={viewMode === 'list' ? 'default' : 'outline'}
-              size="icon"
-              onClick={() => setViewMode('list')}
-            >
-              <List size={18} />
-            </Button>
-          </div>
-        </div>
-      </div>
-
-      {/* Search Bar */}
-      <div className="border-b px-6 py-3">
-        <div className="relative">
-          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            placeholder="Search documents..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="pl-9"
-          />
-        </div>
-      </div>
-
-      {/* Content Area */}
-      <div className="flex-1 overflow-y-auto p-6">
-        {/* Upload Zone */}
-        <div
-          {...getRootProps()}
-          className={cn(
-            'mb-6 rounded-lg border-2 border-dashed p-8 text-center transition-colors cursor-pointer',
-            isDragActive
-              ? 'border-primary bg-primary/5'
-              : 'border-muted-foreground/25 hover:border-muted-foreground/50'
-          )}
-        >
-          <input {...getInputProps()} />
-          <Upload className="mx-auto mb-4 h-12 w-12 text-muted-foreground" />
-          <p className="text-sm font-medium">
-            {isDragActive
-              ? 'Drop the PDF files here...'
-              : 'Drag & drop PDF files here, or click to select'}
-          </p>
-          <p className="mt-2 text-xs text-muted-foreground">
-            Support for PDF files up to 100MB
-          </p>
-        </div>
-
-        {/* Loading State */}
-        {isLoading && (
-          <div className="flex items-center justify-center py-12">
-            <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-          </div>
-        )}
-
-        {/* Empty State */}
-        {!isLoading && documents.length === 0 && (
-          <div className="flex flex-col items-center justify-center py-12 text-center">
-            <FileText className="h-16 w-16 text-muted-foreground/50 mb-4" />
-            <h3 className="text-lg font-medium">No documents yet</h3>
-            <p className="text-sm text-muted-foreground mt-1">
-              Upload your first PDF to get started
-            </p>
-          </div>
-        )}
-
-        {/* Documents Grid/List */}
-        {!isLoading && viewMode === 'grid' && (
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            {filteredDocuments.map((doc) => (
-              <Card
-                key={doc.id}
-                className={cn(
-                  'cursor-pointer transition-all hover:bg-accent hover:shadow-md',
-                  selectedDocument === String(doc.id) && 'ring-2 ring-primary bg-accent'
-                )}
-                onClick={() => {
-                  onDocumentSelect(String(doc.id))
-                  // Auto-generate tree if document is uploaded but not indexed
-                  if (doc.status === 'uploaded' && !generatingTreeFor.has(doc.id)) {
-                    handleGenerateTree(doc.id)
-                  }
-                }}
+      <header className="flex h-16 shrink-0 items-center justify-between gap-4 border-b px-4 md:px-6">
+        <h1 className="text-base font-semibold">
+          Documents
+          {documents.length > 0 && <span className="ml-2 font-normal text-muted-foreground">{documents.length}</span>}
+        </h1>
+        <div className="flex items-center gap-2">
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Refresh"
+            title="Refresh"
+            onClick={loadDocuments}
+            disabled={isLoading}
+          >
+            <RefreshCw size={16} className={cn(isLoading && 'animate-spin')} />
+          </Button>
+          <div className="flex rounded-md bg-muted p-1">
+            {VIEW_MODES.map(({ mode, label, Icon }) => (
+              <Button
+                key={mode}
+                variant="ghost"
+                className={cn('h-8 w-9 p-0', viewMode === mode ? 'bg-background shadow-sm hover:bg-background' : 'text-muted-foreground')}
+                aria-label={label}
+                aria-pressed={viewMode === mode}
+                title={label}
+                onClick={() => setViewMode(mode)}
               >
-                <CardHeader className="pb-3">
-                  <div className="flex items-start justify-between">
-                    <FileText className="h-8 w-8 text-muted-foreground" />
-                    {getStatusIcon(doc.status)}
-                  </div>
-                </CardHeader>
-                <CardContent className="space-y-2">
-                  <CardTitle className="line-clamp-2 text-sm">
-                    {doc.name}
-                  </CardTitle>
-                  <CardDescription className="text-xs">
-                    {doc.size ? formatBytes(doc.size) : 'Unknown size'}
-                    {doc.pageCount && ` • ${doc.pageCount} pages`}
-                  </CardDescription>
-                  <CardDescription className="text-xs">
-                    {doc.uploadDate ? formatDate(doc.uploadDate) : 'Just now'}
-                  </CardDescription>
-
-                  {/* Progress Bar */}
-                  {generatingTreeFor.has(doc.id) && doc.progress !== undefined && (
-                    <div className="space-y-1">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="text-muted-foreground">Generating tree...</span>
-                        <span className="font-medium">{Math.round(doc.progress)}%</span>
-                      </div>
-                      <Progress value={doc.progress} className="h-1" />
-                    </div>
-                  )}
-
-                  {/* Action Buttons */}
-                  <div className="flex gap-2 pt-2">
-                    {!doc.treeGenerated && !generatingTreeFor.has(doc.id) && (
-                      <Button
-                        size="sm"
-                        className="flex-1"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          handleGenerateTree(doc.id)
-                        }}
-                      >
-                        <TreePine size={14} className="mr-1" />
-                        Generate Tree
-                      </Button>
-                    )}
-                    {doc.treeGenerated && (
-                      <>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="flex-1"
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            handleViewTree(doc)
-                          }}
-                        >
-                          <Eye size={14} className="mr-1" />
-                          View Tree
-                        </Button>
-                        <Button
-                          size="sm"
-                          className="flex-1"
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            onStartChat()
-                          }}
-                        >
-                          <Play size={14} className="mr-1" />
-                          Chat
-                        </Button>
-                      </>
-                    )}
-                    {generatingTreeFor.has(doc.id) && (
-                      <Button size="sm" className="flex-1" disabled>
-                        <Loader2 size={14} className="mr-1 animate-spin" />
-                        Generating...
-                      </Button>
-                    )}
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        handleDeleteClick(doc)
-                      }}
-                    >
-                      <Trash2 size={14} />
-                    </Button>
-                  </div>
-                </CardContent>
-              </Card>
+                <Icon size={16} />
+              </Button>
             ))}
           </div>
-        )}
+        </div>
+      </header>
 
-        {/* List View */}
-        {!isLoading && viewMode === 'list' && (
-          <div className="space-y-2">
-            {filteredDocuments.map((doc) => (
-              <div
-                key={doc.id}
-                className={cn(
-                  'flex items-center justify-between rounded-lg border p-4 transition-colors hover:bg-accent cursor-pointer',
-                  selectedDocument === String(doc.id) && 'ring-2 ring-primary'
-                )}
-                onClick={() => onDocumentSelect(String(doc.id))}
-              >
-                <div className="flex items-center gap-3 flex-1">
-                  <FileText className="h-6 w-6 text-muted-foreground" />
-                  <div className="flex-1">
-                    <p className="font-medium">{doc.name}</p>
-                    <p className="text-sm text-muted-foreground">
-                      {formatBytes(doc.size)}
-                      {doc.pageCount && ` • ${doc.pageCount} pages`} • {formatDate(doc.uploadDate)}
-                    </p>
-                    {generatingTreeFor.has(doc.id) && doc.progress !== undefined && (
-                      <div className="mt-2 max-w-xs">
-                        <Progress value={doc.progress} className="h-1" />
-                      </div>
-                    )}
-                  </div>
-                </div>
-                <div className="flex items-center gap-2">
-                  {getStatusIcon(doc.status)}
-                  {!doc.treeGenerated && !generatingTreeFor.has(doc.id) && (
-                    <Button
-                      size="sm"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        handleGenerateTree(doc.id)
-                      }}
-                    >
-                      <TreePine size={14} className="mr-1" />
-                      Generate Tree
-                    </Button>
-                  )}
-                  {doc.treeGenerated && (
-                    <>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          handleViewTree(doc)
-                        }}
-                      >
-                        <Eye size={14} className="mr-1" />
-                        View Tree
-                      </Button>
-                      <Button
-                        size="sm"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          onStartChat()
-                        }}
-                      >
-                        <Play size={14} className="mr-1" />
-                        Chat
-                      </Button>
-                    </>
-                  )}
-                  {generatingTreeFor.has(doc.id) && (
-                    <Button size="sm" disabled>
-                      <Loader2 size={14} className="mr-1 animate-spin" />
-                      Generating...
-                    </Button>
-                  )}
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      handleDeleteClick(doc)
-                    }}
-                  >
-                    <Trash2 size={14} />
-                  </Button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {/* Delete Confirmation Dialog */}
-      <AlertDialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <div className="flex items-center gap-2">
-              <AlertTriangle className="h-5 w-5 text-red-500" />
-              <AlertDialogTitle>Delete Document</AlertDialogTitle>
-            </div>
-            <AlertDialogDescription>
-              Are you sure you want to delete <strong>{documentToDelete?.name}</strong>?
-              {documentToDelete?.treeGenerated && (
-                <span className="block mt-2 text-amber-600">
-                  This document has an indexed tree that will also be deleted.
-                </span>
+      <div className="flex-1 overflow-y-auto scrollbar-thin">
+        <div className="mx-auto max-w-6xl space-y-6 px-4 py-6 md:px-6">
+          <div
+            {...getRootProps()}
+            className={cn(
+              'flex cursor-pointer items-center justify-center gap-4 rounded-lg border-2 border-dashed border-input px-6 text-center transition-colors hover:border-primary hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+              documents.length > 0 ? 'py-6' : 'flex-col py-16',
+              isDragActive && 'border-primary bg-primary/5'
+            )}
+          >
+            <input {...getInputProps()} />
+            <Upload className="h-6 w-6 shrink-0 text-primary" />
+            <div>
+              <p className="text-sm font-medium">
+                {isDragActive ? 'Drop the PDFs here' : 'Drop PDFs here, or click to choose files'}
+              </p>
+              {!isLoading && documents.length === 0 && (
+                <p className="mt-1 text-sm text-muted-foreground">Upload your first document to start asking questions.</p>
               )}
-              <span className="block mt-2">
-                This action cannot be undone.
-              </span>
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={handleDeleteConfirm}
-              className="bg-red-500 hover:bg-red-600 focus:ring-red-500"
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+            </div>
+          </div>
 
-      {/* Tree Viewer */}
+          {documents.length > 0 && (
+            <div className="relative max-w-sm">
+              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                placeholder="Search documents"
+                aria-label="Search documents"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="pl-9"
+              />
+            </div>
+          )}
+
+          {isLoading && documents.length === 0 && (
+            <Loader2 className="mx-auto h-6 w-6 animate-spin text-muted-foreground" />
+          )}
+          {documents.length > 0 && filteredDocuments.length === 0 && (
+            <p className="text-sm text-muted-foreground">No documents match &quot;{searchQuery}&quot;.</p>
+          )}
+
+          <ul className={cn(viewMode === 'grid' ? 'grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr))]' : 'space-y-2')}>
+            {filteredDocuments.map((doc) => (
+              <DocumentItem
+                key={doc.id}
+                doc={doc}
+                isList={viewMode === 'list'}
+                isSelected={selectedDocument === String(doc.id)}
+                isGenerating={generatingTreeFor.has(doc.id)}
+                onSelect={() => onDocumentSelect(String(doc.id))}
+                onGenerate={() => handleGenerateTree(doc.id)}
+                onViewTree={() => handleViewTree(doc)}
+                onChat={() => onStartChat(String(doc.id))}
+                onDelete={() => setDocumentToDelete(doc)}
+              />
+            ))}
+          </ul>
+        </div>
+      </div>
+
+      <ConfirmDialog
+        open={!!documentToDelete}
+        title="Delete this document?"
+        description={
+          <>
+            &quot;{documentToDelete?.name}&quot;{documentToDelete?.treeGenerated && ' and its tree'} will be deleted.
+            This cannot be undone.
+          </>
+        }
+        action="Delete"
+        isDestructive
+        onConfirm={() => documentToDelete && deleteDocument(documentToDelete)}
+        onClose={() => setDocumentToDelete(null)}
+      />
+
       {treeViewerDocument && (
         <TreeViewer
           open={treeViewerOpen}
@@ -589,5 +353,100 @@ export function DocumentsPanel({
         />
       )}
     </div>
+  )
+}
+
+interface DocumentItemProps {
+  doc: Document
+  isList: boolean
+  isSelected: boolean
+  isGenerating: boolean
+  onSelect: () => void
+  onGenerate: () => void
+  onViewTree: () => void
+  onChat: () => void
+  onDelete: () => void
+}
+
+/** One document, as a card or as a row */
+function DocumentItem({
+  doc,
+  isList,
+  isSelected,
+  isGenerating,
+  onSelect,
+  onGenerate,
+  onViewTree,
+  onChat,
+  onDelete,
+}: DocumentItemProps) {
+  const { label, color } = isGenerating ? { ...STATUS.processing, label: 'Generating tree' } : STATUS[doc.status]
+  const details = [
+    doc.pageCount && `${doc.pageCount} ${doc.pageCount === 1 ? 'page' : 'pages'}`,
+    formatBytes(doc.size, 1),
+    formatDate(doc.uploadDate),
+  ].filter(Boolean).join(' · ')
+
+  return (
+    <li
+      className={cn(
+        'flex cursor-pointer gap-4 rounded-lg border bg-card p-4 transition-colors hover:border-input',
+        isList ? 'flex-wrap items-center' : 'flex-col',
+        isSelected && 'border-primary ring-1 ring-primary hover:border-primary'
+      )}
+      onClick={onSelect}
+    >
+      <div className={cn('flex min-w-0 flex-1 gap-3', isList && 'basis-64 items-center')}>
+        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
+          <FileText size={20} />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className={cn('break-words text-sm font-medium', isList ? 'truncate' : 'line-clamp-2')} title={doc.name}>
+            {doc.name}
+          </p>
+          <p className="mt-1 text-xs text-muted-foreground">{details}</p>
+          <p className={cn('mt-1 text-xs font-medium', color)}>{label}</p>
+          {isGenerating && doc.progress !== undefined && (
+            <Progress value={doc.progress} className="mt-2 h-1" aria-label="Tree progress" />
+          )}
+        </div>
+      </div>
+
+      {/* A click on a button is not a click on the document */}
+      <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+        {isGenerating ? (
+          <Button size="sm" className="flex-1" disabled>
+            <Loader2 size={14} className="mr-2 animate-spin" />
+            Generating...
+          </Button>
+        ) : doc.treeGenerated ? (
+          <>
+            <Button size="sm" className="flex-1" onClick={onChat}>
+              <MessageSquare size={14} className="mr-2" />
+              Chat
+            </Button>
+            <Button size="sm" variant="outline" className="flex-1" onClick={onViewTree}>
+              <ListTree size={14} className="mr-2" />
+              View tree
+            </Button>
+          </>
+        ) : (
+          <Button size="sm" className="flex-1" onClick={onGenerate}>
+            <ListTree size={14} className="mr-2" />
+            {doc.status === 'error' ? 'Try again' : 'Generate tree'}
+          </Button>
+        )}
+        <Button
+          size="sm"
+          variant="ghost"
+          className="shrink-0 px-2.5 text-muted-foreground hover:text-destructive"
+          aria-label={`Delete ${doc.name}`}
+          title="Delete"
+          onClick={onDelete}
+        >
+          <Trash2 size={16} />
+        </Button>
+      </div>
+    </li>
   )
 }

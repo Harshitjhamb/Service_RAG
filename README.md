@@ -10,6 +10,10 @@ A production-ready, reasoning-based Retrieval-Augmented Generation (RAG) system 
 - **Cross-reference resolution** for equations, figures and appendices.
 - **Iterative retrieval** that backtracks or checks adjacent sections when context is missing.
 - **Hybrid lookup** combining tree navigation with exact keyword search.
+- **User accounts** that keep everyone's documents and chats private.
+- **Saved chats** in the sidebar, which you can search, reopen and delete after logging in again.
+- **Sources** under every answer: the sections and pages it is based on.
+- **Light and dark mode**, remembered in your browser.
 
 ## Tech Stack
 
@@ -48,7 +52,41 @@ The system has nine services, each with a single responsibility: a frontend, an 
 | Chat | 8004 | Real-time streaming over WebSocket | FastAPI, Socket.IO |
 | Storage | 8005 | Documents, trees and conversations | FastAPI, SQLite |
 | Cache | 8006 | Query result caching with TTL | FastAPI, in-memory |
-| Settings | 8007 | API keys and configuration | FastAPI, encryption |
+| Settings | 8007 | Accounts and configuration | FastAPI, SQLite |
+
+Only the frontend, gateway and chat ports are open, and only on the computer running Docker. The other services are reachable only from inside Docker.
+
+## Setup
+
+1. Copy `.env.example` to `.env` and add your OpenAI key after `OPENAI_API_KEY=`.
+2. Run `docker compose up -d --build` and open http://localhost:3000.
+
+The key stays in `.env`, which Git ignores. It is not stored in the database or sent to the browser. After changing it, run `docker compose up -d` again.
+
+## Accounts
+
+The app opens on a login screen where anyone can also sign up with a username, a password and a security question.
+
+- **Private by user.** Everyone sees only their own documents and chats.
+- **The first account is the admin.** Only it can see or change the settings everyone shares, such as the model. Everyone's questions use the OpenAI key in `.env`, so they spend its credit.
+- **Forgotten password.** "Forgot password?" asks the security question, sets a new password and logs out every other session. The app needs no email server for this.
+- **Settings → Account** changes the password or the security question. Both ask for the current password.
+
+How it is protected:
+
+- The gateway and the chat connection refuse every request without a login. Only `/health`, the gateway's status page and the login endpoints are public.
+- Passwords and answers are stored as salted scrypt hashes. Five wrong passwords in a row pause that account's logins for a minute, and five wrong answers pause its password reset for 15 minutes.
+- A login lasts seven days. Its token is kept in an HttpOnly, SameSite cookie, and only a hash of it is stored.
+
+An installation from before there were several accounts keeps its account as the admin, along with all its documents and chats.
+
+If someone cannot answer their question either, whoever runs the server can set a new password for them:
+
+```
+docker exec -it service_rag-settings python reset_password.py
+```
+
+Before putting the app on the internet, serve it over HTTPS, replace the development servers, limit who can sign up, and update the allowed origins in `api-gateway/dependencies.py` and `chat-service/config.py`.
 
 ## How It Works
 
@@ -67,7 +105,7 @@ The tree is then enriched with node summaries and cross-reference links, saved, 
 
 Only Tier 4 and the optional AI summaries (`if_add_node_summary`) need an OpenAI key. Other summaries are extracted from the text.
 
-Scanned PDFs need OCR first. Run Marker with `--paginate_output` and send its output as `marker_markdown`, along with `doc_id`, to the Tree Service's `POST /generate`.
+Scanned PDFs need OCR first. Run Marker with `--paginate_output` and send its output as `marker_markdown`, along with `doc_id`, to the Tree Service's `POST /generate`. That service is only reachable from inside Docker.
 
 Documents indexed by an earlier version keep their old tree until you call `POST /api/trees/generate/{doc_id}` again.
 
@@ -89,7 +127,7 @@ Optional Query Service environment variables:
 
 ## Tests
 
-With a service's requirements installed, run this from `tree-service/` or `query-service/`:
+With a service's requirements installed, run this from `api-gateway/`, `chat-service/`, `query-service/`, `settings-service/`, `storage-service/` or `tree-service/`. The gateway's tests also need the settings and storage services' requirements, and the storage tests need `httpx`.
 
 ```
 python -m unittest discover -s tests

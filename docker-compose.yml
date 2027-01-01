@@ -1,10 +1,12 @@
+# Only the frontend, gateway and chat are reachable, and only from this computer. The other
+# services have no login of their own, so do not publish their ports.
 services:
   # Frontend - Beautiful UI with Next.js
   frontend:
     build: ./frontend
     container_name: service_rag-frontend
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     volumes:
       - ./frontend:/app
       - /app/node_modules  # Isolate node_modules in container
@@ -29,7 +31,7 @@ services:
     build: ./api-gateway
     container_name: service_rag-gateway
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     volumes:
       - ./api-gateway:/app
     environment:
@@ -62,8 +64,6 @@ services:
   document-service:
     build: ./document-service
     container_name: service_rag-documents
-    ports:
-      - "8001:8001"
     volumes:
       - ./document-service:/app
       - uploads:/app/uploads
@@ -85,8 +85,6 @@ services:
   tree-service:
     build: ./tree-service
     container_name: service_rag-trees
-    ports:
-      - "8002:8002"
     volumes:
       - ./tree-service:/app
       - tree-data:/app/trees
@@ -107,8 +105,6 @@ services:
   query-service:
     build: ./query-service
     container_name: service_rag-query
-    ports:
-      - "8003:8003"
     volumes:
       - ./query-service:/app
     environment:
@@ -130,7 +126,7 @@ services:
     build: ./chat-service
     container_name: service_rag-chat
     ports:
-      - "8004:8004"
+      - "127.0.0.1:8004:8004"
     volumes:
       - ./chat-service:/app
     environment:
@@ -151,8 +147,6 @@ services:
   storage-service:
     build: ./storage-service
     container_name: service_rag-storage
-    ports:
-      - "8005:8005"
     volumes:
       - ./storage-service:/app
       - data:/app/data
@@ -174,8 +168,6 @@ services:
   cache-service:
     build: ./cache-service
     container_name: service_rag-cache
-    ports:
-      - "8006:8006"
     volumes:
       - ./cache-service:/app
       # No persistent volume - ephemeral cache by design
@@ -197,8 +189,6 @@ services:
   settings-service:
     build: ./settings-service
     container_name: service_rag-settings
-    ports:
-      - "8007:8007"
     volumes:
       - ./settings-service:/app
       - settings-data:/app/data
@@ -206,7 +196,7 @@ services:
       - SERVICE_NAME=settings-service
       - PORT=8007
       - DATABASE_PATH=/app/data/settings.db
-      - ENCRYPTION_KEY=${ENCRYPTION_KEY}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
     networks:
       - service_rag-network
     restart: unless-stopped

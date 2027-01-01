@@ -3,9 +3,10 @@ Chat Service with WebSocket Support
 Refactored with modular handlers and routes for better maintainability
 """
 from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
 import socketio
 import logging
+
+from config import ALLOWED_ORIGINS
 
 # Import handlers
 from handlers.connection import handle_connect, handle_disconnect
@@ -23,22 +24,13 @@ logger = logging.getLogger(__name__)
 # Create Socket.IO server
 sio = socketio.AsyncServer(
     async_mode='asgi',
-    cors_allowed_origins='*',
+    cors_allowed_origins=ALLOWED_ORIGINS,
     logger=True,
     engineio_logger=True
 )
 
 # Create FastAPI app
 app = FastAPI(title="Chat Service", version="1.0.0")
-
-# Add CORS middleware
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
 
 # Register Socket.IO event handlers
 @sio.event

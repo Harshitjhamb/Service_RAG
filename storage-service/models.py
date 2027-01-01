@@ -4,6 +4,7 @@ from typing import Optional, List, Dict, Any
 
 class Document(BaseModel):
     id: Optional[int] = None
+    owner_id: int
     filename: str
     file_path: str
     size: int
@@ -24,14 +25,13 @@ class Tree(BaseModel):
     created_at: Optional[str] = None
 
 
-class Message(BaseModel):
-    id: Optional[int] = None
-    conversation_id: str
+class MessageCreate(BaseModel):
     role: str  # user, assistant, system
     content: str
     tokens: Optional[int] = None
     cost: Optional[float] = None
-    created_at: Optional[str] = None
+    metadata: Optional[Dict[str, Any]] = None  # citations and cache status of an answer
+    doc_id: Optional[int] = None  # the document the question was about
 
 
 class Conversation(BaseModel):
@@ -43,5 +43,6 @@ class Conversation(BaseModel):
 
 
 class ConversationCreate(BaseModel):
+    owner_id: int
     title: str
     doc_id: Optional[int] = None

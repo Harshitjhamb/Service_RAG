@@ -1,7 +1,7 @@
 """Health check and statistics endpoints"""
 from fastapi import APIRouter, Depends
 import logging
-from dependencies import get_service_registry, ServiceRegistry
+from dependencies import admin_only, get_service_registry, ServiceRegistry
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
@@ -48,7 +48,7 @@ async def health(registry: ServiceRegistry = Depends(get_service_registry)):
     }
 
 
-@router.get("/api/stats")
+@router.get("/api/stats", dependencies=[Depends(admin_only)])
 async def get_stats(registry: ServiceRegistry = Depends(get_service_registry)):
     """Get aggregated statistics from all services"""
     stats = {}

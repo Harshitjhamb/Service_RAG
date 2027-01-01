@@ -186,7 +186,7 @@ class QueryFlowTests(unittest.TestCase):
             with self.assertRaises(main.HTTPException) as caught:
                 asyncio.run(main.get_api_key())
         self.assertEqual(caught.exception.status_code, 400)
-        self.assertIn("Settings", caught.exception.detail)
+        self.assertIn(".env", caught.exception.detail)
 
 
 if __name__ == "__main__":
