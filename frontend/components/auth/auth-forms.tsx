@@ -1,6 +1,8 @@
 'use client'
 
 import { useState } from 'react'
+import { Brand } from '@/components/brand'
+import { ThemeToggle } from '@/components/theme-toggle'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import {
@@ -192,11 +194,12 @@ interface AuthCardProps {
 
 function AuthCard({ title, description, children }: AuthCardProps) {
   return (
-    <div className="flex min-h-screen items-center justify-center bg-muted p-4">
+    <div className="relative flex min-h-dvh flex-col items-center justify-center gap-6 bg-muted px-4 py-16 dark:bg-background">
+      <ThemeToggle size="icon" className="absolute right-4 top-4" />
+      <Brand />
       <Card className="w-full max-w-sm">
         <CardHeader>
-          <p className="text-sm font-semibold text-muted-foreground">Service_RAG</p>
-          <CardTitle>{title}</CardTitle>
+          <CardTitle className="text-xl">{title}</CardTitle>
           {description && <CardDescription>{description}</CardDescription>}
         </CardHeader>
         <CardContent>{children}</CardContent>

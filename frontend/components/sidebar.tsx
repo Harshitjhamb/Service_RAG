@@ -3,18 +3,11 @@
 import { useEffect, useState } from 'react'
 import toast from 'react-hot-toast'
 import { useAuth } from '@/components/auth/auth-gate'
+import { Brand } from '@/components/brand'
+import { ThemeToggle } from '@/components/theme-toggle'
 import { Button } from '@/components/ui/button'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Input } from '@/components/ui/input'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
 import { conversationsApi, type Conversation } from '@/lib/api'
 import { cn, parseUtc } from '@/lib/utils'
 import {
@@ -23,11 +16,18 @@ import {
   Settings,
   Search,
   Plus,
-  ChevronLeft,
-  ChevronRight,
   LogOut,
+  PanelLeftClose,
+  PanelLeftOpen,
   Trash2,
 } from 'lucide-react'
+
+const isSmallScreen = () => window.innerWidth < 768
+
+const VIEWS = [
+  { id: 'chat', label: 'Chat', Icon: MessageSquare },
+  { id: 'documents', label: 'Documents', Icon: FileText },
+] as const
 
 interface SidebarProps {
   currentView: 'chat' | 'documents'
@@ -46,8 +46,8 @@ export function Sidebar({
   onOpenChat,
   onSettingsClick,
 }: SidebarProps) {
-  const { user, logout } = useAuth()
-  const [isCollapsed, setIsCollapsed] = useState(false)
+  const { user, askToLogOut } = useAuth()
+  const [isCollapsed, setIsCollapsed] = useState(isSmallScreen)
   const [searchQuery, setSearchQuery] = useState('')
   const [conversations, setConversations] = useState<Conversation[] | null>(null)
   const [chatToDelete, setChatToDelete] = useState<Conversation | null>(null)
@@ -109,181 +109,154 @@ export function Sidebar({
 
   const groupedConversations = groupConversationsByDate(filteredConversations)
 
+  /** On a small screen the open sidebar covers the page, so close it after a choice */
+  const choose = (action: () => void) => {
+    action()
+    if (isSmallScreen()) setIsCollapsed(true)
+  }
+
+  const row = cn('w-full', isCollapsed ? 'px-0' : 'justify-start px-3') // a full-width button
+  const label = cn('ml-3 truncate', isCollapsed && 'hidden')
+
   return (
-    <aside
-      className={cn(
-        'flex flex-col border-r bg-background transition-all duration-300',
-        isCollapsed ? 'w-16' : 'w-64'
-      )}
-    >
-      {/* Header */}
-      <div className="flex h-16 items-center justify-between border-b px-4">
-        {!isCollapsed && (
-          <h2 className="text-lg font-semibold">Service_RAG</h2>
-        )}
-        <Button
-          variant="ghost"
-          size="icon"
-          onClick={() => setIsCollapsed(!isCollapsed)}
-        >
-          {isCollapsed ? <ChevronRight size={18} /> : <ChevronLeft size={18} />}
-        </Button>
-      </div>
-
-      {/* New Chat Button */}
-      <div className="p-4">
-        <Button
-          className={cn('w-full justify-start', isCollapsed && 'justify-center')}
-          onClick={() => onOpenChat(null)}
-        >
-          <Plus size={18} className={cn(!isCollapsed && 'mr-2')} />
-          {!isCollapsed && 'New Chat'}
-        </Button>
-      </div>
-
-      {/* View Switcher */}
-      <div className="flex gap-2 px-4 pb-4">
-        <Button
-          variant={currentView === 'chat' ? 'default' : 'outline'}
-          size="sm"
-          className={cn('flex-1', isCollapsed && 'px-0')}
-          onClick={() => onViewChange('chat')}
-        >
-          <MessageSquare size={16} className={cn(!isCollapsed && 'mr-2')} />
-          {!isCollapsed && 'Chat'}
-        </Button>
-        <Button
-          variant={currentView === 'documents' ? 'default' : 'outline'}
-          size="sm"
-          className={cn('flex-1', isCollapsed && 'px-0')}
-          onClick={() => onViewChange('documents')}
-        >
-          <FileText size={16} className={cn(!isCollapsed && 'mr-2')} />
-          {!isCollapsed && 'Docs'}
-        </Button>
-      </div>
-
-      {/* Search */}
+    <>
       {!isCollapsed && (
-        <div className="px-4 pb-4">
-          <div className="relative">
+        <div className="fixed inset-0 z-30 bg-black/50 md:hidden" onClick={() => setIsCollapsed(true)} />
+      )}
+      <aside
+        className={cn(
+          'flex shrink-0 flex-col border-r bg-card',
+          isCollapsed ? 'w-16' : 'w-72 max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-40 max-md:shadow-xl'
+        )}
+      >
+        <div className={cn('flex h-16 shrink-0 items-center px-3', isCollapsed ? 'justify-center' : 'justify-between')}>
+          {!isCollapsed && <Brand />}
+          <Button
+            variant="ghost"
+            size="icon"
+            className="text-muted-foreground"
+            aria-label={isCollapsed ? 'Open sidebar' : 'Close sidebar'}
+            title={isCollapsed ? 'Open sidebar' : 'Close sidebar'}
+            onClick={() => setIsCollapsed(!isCollapsed)}
+          >
+            {isCollapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
+          </Button>
+        </div>
+
+        <div className="space-y-1 px-3 pb-3">
+          <Button
+            className={cn(row, 'mb-2')}
+            aria-label="New chat"
+            title="New chat"
+            onClick={() => choose(() => onOpenChat(null))}
+          >
+            <Plus size={18} className="shrink-0" />
+            <span className={label}>New chat</span>
+          </Button>
+          {VIEWS.map(({ id, label: name, Icon }) => (
+            <Button
+              key={id}
+              variant="ghost"
+              className={cn(row, currentView === id ? 'bg-accent' : 'text-muted-foreground')}
+              aria-label={name}
+              aria-current={currentView === id ? 'page' : undefined}
+              title={name}
+              onClick={() => choose(() => onViewChange(id))}
+            >
+              <Icon size={18} className={cn('shrink-0', currentView === id && 'text-primary')} />
+              <span className={label}>{name}</span>
+            </Button>
+          ))}
+        </div>
+
+        {/* Saved chats */}
+        <div className={cn('flex min-h-0 flex-1 flex-col border-t pt-3', isCollapsed && 'invisible')}>
+          <div className="relative mx-3 mb-3">
             <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
-              placeholder="Search conversations..."
+              placeholder="Search chats"
+              aria-label="Search chats"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="pl-9"
+              className="h-9 pl-9"
             />
           </div>
-        </div>
-      )}
-
-      {/* Conversations List */}
-      <div className="flex-1 overflow-y-auto scrollbar-thin px-4">
-        {!isCollapsed && conversations && filteredConversations.length === 0 && (
-          <p className="text-sm text-muted-foreground">
-            {searchQuery ? 'No chats found.' : 'Your chats will appear here.'}
-          </p>
-        )}
-        {!isCollapsed ? (
-          Object.entries(groupedConversations).map(([group, convos]) => {
-            if (convos.length === 0) return null
-            return (
-              <div key={group} className="mb-4">
-                <h3 className="mb-2 text-xs font-semibold text-muted-foreground">
-                  {group}
-                </h3>
-                <div className="space-y-1">
-                  {convos.map((convo) => (
+          <div className="flex-1 overflow-y-auto px-3 scrollbar-thin">
+            {conversations && filteredConversations.length === 0 && (
+              <p className="px-3 text-sm text-muted-foreground">
+                {searchQuery ? 'No chats found.' : 'Your chats will appear here.'}
+              </p>
+            )}
+            {Object.entries(groupedConversations).map(([group, convos]) => convos.length > 0 && (
+              <section key={group} className="mb-4">
+                <h3 className="mb-1 px-3 text-xs font-medium text-muted-foreground">{group}</h3>
+                {convos.map((convo) => {
+                  const isOpen = currentView === 'chat' && convo.id === activeChat
+                  return (
                     <div
                       key={convo.id}
-                      className={cn(
-                        'group flex items-center rounded-md text-sm hover:bg-accent',
-                        convo.id === activeChat && 'bg-accent'
-                      )}
+                      className={cn('group flex items-center rounded-md text-sm hover:bg-accent', isOpen && 'bg-accent font-medium')}
                     >
                       <button
-                        className="flex min-w-0 flex-1 items-center gap-2 px-2 py-2 text-left"
+                        className="min-w-0 flex-1 truncate rounded-md py-2 pl-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         title={convo.title}
-                        aria-current={convo.id === activeChat}
-                        onClick={() => onOpenChat(convo.id)}
+                        aria-current={isOpen}
+                        onClick={() => choose(() => onOpenChat(convo.id))}
                       >
-                        <MessageSquare size={14} className="shrink-0 text-muted-foreground" />
-                        <span className="truncate font-medium">{convo.title}</span>
+                        {convo.title}
                       </button>
                       <button
-                        className="shrink-0 p-2 text-muted-foreground opacity-0 hover:text-destructive focus-visible:opacity-100 group-hover:opacity-100"
+                        className="shrink-0 rounded-md p-2 text-muted-foreground hover:text-destructive focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-hover:opacity-100 md:opacity-0"
                         aria-label={`Delete chat: ${convo.title}`}
+                        title="Delete chat"
                         onClick={() => setChatToDelete(convo)}
                       >
                         <Trash2 size={14} />
                       </button>
                     </div>
-                  ))}
-                </div>
-              </div>
-            )
-          })
-        ) : (
-          <div className="space-y-2">
-            {filteredConversations.slice(0, 5).map((convo) => (
-              <Button
-                key={convo.id}
-                variant="ghost"
-                size="icon"
-                className={cn('w-full', convo.id === activeChat && 'bg-accent')}
-                title={convo.title}
-                aria-label={convo.title}
-                onClick={() => onOpenChat(convo.id)}
-              >
-                <MessageSquare size={18} />
-              </Button>
+                  )
+                })}
+              </section>
             ))}
           </div>
-        )}
-      </div>
+        </div>
 
-      {/* Bottom Actions */}
-      <div className="border-t p-4">
-        <Button
-          variant="ghost"
-          className={cn('w-full justify-start', isCollapsed && 'justify-center')}
-          onClick={onSettingsClick}
-        >
-          <Settings size={18} className={cn(!isCollapsed && 'mr-2')} />
-          {!isCollapsed && 'Settings'}
-        </Button>
-        <Button
-          variant="ghost"
-          className={cn('w-full justify-start', isCollapsed && 'justify-center')}
-          title={`Logged in as ${user.username}`}
-          aria-label="Log out"
-          onClick={logout}
-        >
-          <LogOut size={18} className={cn('shrink-0', !isCollapsed && 'mr-2')} />
-          {!isCollapsed && <span className="truncate">Log out ({user.username})</span>}
-        </Button>
-      </div>
+        <div className="space-y-1 border-t p-3">
+          <ThemeToggle showLabel={!isCollapsed} className={row} />
+          <Button
+            variant="ghost"
+            className={row}
+            aria-label="Settings"
+            title="Settings"
+            onClick={() => choose(onSettingsClick)}
+          >
+            <Settings size={18} className="shrink-0" />
+            <span className={label}>Settings</span>
+          </Button>
+          <Button
+            variant="ghost"
+            className={row}
+            aria-label={`Log out (${user.username})`}
+            title={`Logged in as ${user.username}`}
+            onClick={askToLogOut}
+          >
+            <LogOut size={18} className="shrink-0" />
+            <span className={label}>
+              Log out <span className="font-normal text-muted-foreground">({user.username})</span>
+            </span>
+          </Button>
+        </div>
+      </aside>
 
-      <AlertDialog open={!!chatToDelete} onOpenChange={(open) => !open && setChatToDelete(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete this chat?</AlertDialogTitle>
-            <AlertDialogDescription>
-              &quot;{chatToDelete?.title}&quot; and its answers will be deleted. This action cannot be undone.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => chatToDelete && deleteChat(chatToDelete)}
-              className="bg-red-500 hover:bg-red-600 focus:ring-red-500"
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </aside>
+      <ConfirmDialog
+        open={!!chatToDelete}
+        title="Delete this chat?"
+        description={<>&quot;{chatToDelete?.title}&quot; and its answers will be deleted. This cannot be undone.</>}
+        action="Delete"
+        isDestructive
+        onConfirm={() => chatToDelete && deleteChat(chatToDelete)}
+        onClose={() => setChatToDelete(null)}
+      />
+    </>
   )
 }

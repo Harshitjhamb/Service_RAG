@@ -42,7 +42,7 @@ function ChangePassword() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Change password</CardTitle>
+        <CardTitle className="text-base">Change password</CardTitle>
         <CardDescription>
           You are logged in as {user.username}. Changing the password logs you out on every other device.
         </CardDescription>
@@ -81,7 +81,7 @@ function ChangeSecurityQuestion() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Security question</CardTitle>
+        <CardTitle className="text-base">Security question</CardTitle>
         <CardDescription>This replaces the question and answer you chose before.</CardDescription>
       </CardHeader>
       <CardContent>

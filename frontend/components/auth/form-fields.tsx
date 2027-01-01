@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import { ChevronDown } from 'lucide-react'
 import { Input } from '@/components/ui/input'
 
 const MIN_PASSWORD = 8 // also enforced by the settings service
@@ -73,16 +74,19 @@ export function SecurityQuestionFields({ question, answer, onQuestion, onAnswer 
     <>
       <div className="space-y-2">
         <label htmlFor="question" className="text-sm font-medium">Security question</label>
-        <select
-          id="question"
-          value={question}
-          onChange={(e) => onQuestion(e.target.value)}
-          className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          required
-        >
-          <option value="" disabled>Choose a question</option>
-          {QUESTIONS.map((text) => <option key={text}>{text}</option>)}
-        </select>
+        <div className="relative">
+          <select
+            id="question"
+            value={question}
+            onChange={(e) => onQuestion(e.target.value)}
+            className="h-10 w-full appearance-none rounded-md border border-input bg-background pl-3 pr-9 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            required
+          >
+            <option value="" disabled>Choose a question</option>
+            {QUESTIONS.map((text) => <option key={text}>{text}</option>)}
+          </select>
+          <ChevronDown size={16} className="pointer-events-none absolute right-3 top-3 text-muted-foreground" />
+        </div>
       </div>
       <div className="space-y-1">
         <Field

@@ -21,7 +21,7 @@ export default function Home() {
   }
 
   return (
-    <div className="flex h-screen bg-background">
+    <div className="flex h-dvh bg-background">
       {/* Sidebar */}
       <Sidebar
         currentView={currentView}
@@ -33,7 +33,7 @@ export default function Home() {
       />
 
       {/* Main Content Area */}
-      <main className="flex-1 overflow-hidden">
+      <main className="min-w-0 flex-1 overflow-hidden">
         {currentView === 'chat' ? (
           <ChatInterface
             key={chatKey}

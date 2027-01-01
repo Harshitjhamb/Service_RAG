@@ -103,6 +103,7 @@ export interface Document {
   size: number  // API returns size not file_size
   page_count?: number  // API returns page_count not num_pages
   status: 'uploaded' | 'processing' | 'indexed' | 'error'
+  tree_id: number | null
 }
 
 export const documentsApi = {
@@ -211,14 +212,13 @@ export const treeApi = {
 // ============================================================================
 
 export interface TreeSettings {
-  model: string
   toc_check_page_num: number
   max_page_num_each_node: number
   max_token_num_each_node: number
+  max_tree_depth: number
+  max_retry: number
   if_add_node_id: boolean
   if_add_node_summary: boolean
-  if_add_doc_description: boolean
-  if_add_node_text: boolean
 }
 
 export interface QuerySettings {
