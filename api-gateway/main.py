@@ -13,7 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
 import logging
 
-from dependencies import ALLOWED_ORIGINS, auth_client, service_registry
+from dependencies import ALLOWED_ORIGINS, auth_client, service_registry, service_url
 from middleware import AuthMiddleware, RequestLoggingMiddleware, ErrorHandlingMiddleware
 
 # Import routers
@@ -33,13 +33,13 @@ async def lifespan(app: FastAPI):
     # Startup: Register all services
     logger.info("Starting API Gateway")
 
-    service_registry.register("documents", "http://document-service:8001", max_retries=3, timeout=60.0)
-    service_registry.register("trees", "http://tree-service:8002", max_retries=3, timeout=300.0)
-    service_registry.register("queries", "http://query-service:8003", max_retries=3, timeout=120.0)
-    service_registry.register("chat", "http://chat-service:8004", max_retries=2, timeout=180.0)
-    service_registry.register("storage", "http://storage-service:8005", max_retries=3, timeout=30.0)
-    service_registry.register("cache", "http://cache-service:8006", max_retries=2, timeout=10.0)
-    service_registry.register("settings", "http://settings-service:8007", max_retries=3, timeout=30.0)
+    service_registry.register("documents", service_url("document", 8001), max_retries=3, timeout=60.0)
+    service_registry.register("trees", service_url("tree", 8002), max_retries=3, timeout=300.0)
+    service_registry.register("queries", service_url("query", 8003), max_retries=3, timeout=120.0)
+    service_registry.register("chat", service_url("chat", 8004), max_retries=2, timeout=180.0)
+    service_registry.register("storage", service_url("storage", 8005), max_retries=3, timeout=30.0)
+    service_registry.register("cache", service_url("cache", 8006), max_retries=2, timeout=10.0)
+    service_registry.register("settings", service_url("settings", 8007), max_retries=3, timeout=30.0)
 
     logger.info(f"Registered {len(service_registry.services)} services")
 

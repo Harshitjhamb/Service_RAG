@@ -86,7 +86,19 @@ If someone cannot answer their question either, whoever runs the server can set 
 docker exec -it service_rag-settings python reset_password.py
 ```
 
-## Deploy
+## Deploy on Render
+
+[Render](https://render.com) can run the whole app in one container. The `Dockerfile` in this folder builds it, `start.py` runs the services in it, and `render.yaml` describes it to Render.
+
+1. In Render, choose **New → Blueprint** and connect this repository.
+2. Enter your OpenAI key when Render asks for it.
+3. When the deploy is done, open the address Render shows and sign up straight away, because the first account is the admin.
+
+Everyone who signs up spends your OpenAI credit, so set a monthly budget in your OpenAI account. To let in only people you invite, add a `SIGNUP_CODE` under **Environment**. With your own domain, also add `ALLOWED_ORIGINS`, such as `https://rag.example.com`.
+
+Accounts, chats and documents are on the disk at `/data`. Render's free plan has no disk, so there they are lost whenever the app restarts or sleeps.
+
+## Deploy on Your Own Server
 
 `docker-compose.prod.yml` changes the setup for a public server. Caddy serves the built frontend, gets and renews the HTTPS certificate, and is the only part reachable from the internet.
 
@@ -136,6 +148,7 @@ Optional Query Service environment variables:
 | `OUTLINE_MAX_TOKENS` | 30000 | Size limit for the outline used in tree search |
 | `CONTEXT_MAX_TOKENS` | 60000 | Size limit for the section text used to answer |
 | `MAX_BACKTRACKS` | 2 | Extra retrieval rounds; 0 turns backtracking off |
+| `INDEX_CACHE_SIZE` | 4 | Documents whose keyword index stays in memory |
 
 ## Tests
 

@@ -59,7 +59,7 @@ class QueryResponse(BaseModel):
 # Keyword indexes of recently queried trees, keyed by tree id. Trees are never edited in
 # place: regenerating one creates a new id.
 _index_cache: "OrderedDict[int, TreeIndex]" = OrderedDict()
-INDEX_CACHE_SIZE = 4
+INDEX_CACHE_SIZE = int(os.getenv("INDEX_CACHE_SIZE", "4"))
 
 async def get_tree_index(tree_record: Dict[str, Any]) -> TreeIndex:
     """Build or reuse the keyword index for a stored tree"""

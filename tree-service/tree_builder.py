@@ -30,7 +30,7 @@ class TreeBuildError(Exception):
 
 
 async def build_tree(
-    pdf_bytes: bytes,
+    pdf_path: str,
     config: Dict[str, Any],
     api_key: Optional[str],
     progress_callback: Optional[ProgressCallback] = None,
@@ -39,7 +39,7 @@ async def build_tree(
     """Build the section tree for a PDF.
 
     Args:
-        pdf_bytes: the PDF file
+        pdf_path: the PDF file
         config: tree settings
         api_key: OpenAI key; only needed for Tier 4 and for AI summaries
         progress_callback: async callback taking (percent, message)
@@ -53,7 +53,7 @@ async def build_tree(
     model = config.get("model", DEFAULT_MODEL)
 
     await progress(35, "Reading text, fonts and layout...")
-    doc = await asyncio.to_thread(parse_pdf, pdf_bytes)
+    doc = await asyncio.to_thread(parse_pdf, pdf_path)
     if marker_markdown:
         doc = apply_marker_markdown(doc, marker_markdown)
 

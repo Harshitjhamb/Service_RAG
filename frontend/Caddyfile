@@ -1,4 +1,5 @@
-# The only way in from the internet. Caddy gets and renews the HTTPS certificate by itself.
+# The only way in from the internet. When DOMAIN is a domain, Caddy gets and renews its HTTPS
+# certificate by itself. Visitors always use HTTPS, so the gateway may set a secure cookie.
 {$DOMAIN} {
 	encode
 	header {
@@ -13,10 +14,12 @@
 	}
 
 	handle /api/* {
-		reverse_proxy api-gateway:8000
+		reverse_proxy {$GATEWAY:api-gateway:8000} {
+			header_up X-Forwarded-Proto https
+		}
 	}
 	handle /socket.io/* {
-		reverse_proxy chat-service:8004
+		reverse_proxy {$CHAT:chat-service:8004}
 	}
 	handle {
 		root /srv

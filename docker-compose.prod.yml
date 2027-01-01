@@ -1,4 +1,4 @@
-# Used on top of docker-compose.yml to run the app on a server. See "Deploy" in the README.
+# Used on top of docker-compose.yml to run the app on a server. See the README.
 # The code comes from the images, nothing reloads, and only the frontend, which
 # runs Caddy, is reachable from outside.
 x-service: &service
