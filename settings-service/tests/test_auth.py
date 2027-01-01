@@ -115,6 +115,27 @@ class AuthTests(unittest.TestCase):
             self.assertIsNone(auth.session_user(second))
         self.assertIsNone(auth.session_user(""))
 
+    def test_easy_passwords_are_refused(self):
+        for password in ("password", "Password2027!", "P@ssw0rd", "qwerty@123", "12345678", "india123", "Ravi@2027",
+                         "aaaaaaaaaaaa", "asha.rao", "Asha.Rao@1998"):
+            message = self.assert_refused(400, auth.sign_up, "Asha.Rao", password, QUESTION, ANSWER)
+            self.assertIn("too easy to guess", message, password)
+        for password in ("correct horse", "mountain-lamp-river", "x7vQ!2mLp9", "asha.rao likes mango", "word83920174"):
+            self.assertFalse(auth.is_easy_to_guess(password, "Asha.Rao"), password)
+
+    def test_every_way_to_set_a_password_refuses_easy_ones(self):
+        token = self.sign_up("asha")
+        for easy in ("Password123", "asha2206"):
+            self.assert_refused(400, auth.change_password, token, PASSWORD, easy)
+            self.assert_refused(400, auth.reset_forgotten_password, "asha", ANSWER, easy)
+            self.assert_refused(400, auth.reset_password_as_host, "asha", easy)
+        self.assertTrue(auth.login("asha", PASSWORD))
+
+    def test_an_old_easy_password_still_logs_in(self):
+        self.sign_up("asha")
+        auth._replace_password(1, "password")
+        self.assertTrue(auth.login("asha", "password"))
+
     def test_forgotten_password(self):
         session, other_user = self.sign_up("asha"), self.sign_up("ben")
         self.assertEqual(auth.security_question("ASHA"), QUESTION)
