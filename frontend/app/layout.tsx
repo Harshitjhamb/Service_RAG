@@ -1,16 +1,17 @@
 import type { Metadata } from 'next'
-import { Inter } from 'next/font/google'
+import { Hanken_Grotesk, Literata } from 'next/font/google'
 import './globals.css'
 import { AuthGate } from '@/components/auth/auth-gate'
 import { Providers } from '@/components/providers'
 import { Toaster } from 'react-hot-toast'
 
-const inter = Inter({ subsets: ['latin'] })
+const sans = Hanken_Grotesk({ subsets: ['latin'], variable: '--font-sans' })
+const serif = Literata({ subsets: ['latin'], style: ['normal', 'italic'], variable: '--font-serif' }) // made for reading books
 
 export const metadata: Metadata = {
   title: 'Service_RAG',
-  description: 'Beautiful RAG system with microservice architecture',
-  keywords: ['RAG', 'PDF', 'AI', 'Document Processing', 'PageIndex'],
+  description: 'Ask a long PDF a question and see the pages the answer comes from.',
+  icons: { icon: '/favicon.svg' },
 }
 
 export default function RootLayout({
@@ -19,8 +20,8 @@ export default function RootLayout({
   children: React.ReactNode
 }) {
   return (
-    <html lang="en" suppressHydrationWarning>
-      <body className={inter.className}>
+    <html lang="en" className={`${sans.variable} ${serif.variable}`} suppressHydrationWarning>
+      <body className="font-sans antialiased">
         <Providers>
           <AuthGate>{children}</AuthGate>
           <Toaster
@@ -29,7 +30,7 @@ export default function RootLayout({
               className: '',
               duration: 4000,
               style: {
-                background: 'hsl(var(--background))',
+                background: 'hsl(var(--popover))',
                 color: 'hsl(var(--foreground))',
                 border: '1px solid hsl(var(--border))',
               },

@@ -24,9 +24,7 @@ logger = logging.getLogger(__name__)
 # Create Socket.IO server
 sio = socketio.AsyncServer(
     async_mode='asgi',
-    cors_allowed_origins=ALLOWED_ORIGINS,
-    logger=True,
-    engineio_logger=True
+    cors_allowed_origins=ALLOWED_ORIGINS  # its own logging stays off, because it includes what people write
 )
 
 # Create FastAPI app

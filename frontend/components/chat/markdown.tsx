@@ -5,6 +5,7 @@ import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter'
 import { oneDark } from 'react-syntax-highlighter/dist/esm/styles/prism'
+import { cn } from '@/lib/utils'
 import { CopyButton } from './copy-button'
 
 const components: Components = {
@@ -45,10 +46,15 @@ function CodeBlock({ language, code }: { language?: string; code: string }) {
   )
 }
 
-/** An answer, formatted */
-export const Markdown = memo(function Markdown({ children }: { children: string }) {
+/** An answer, formatted. isWriting marks the place where more text is coming. */
+export const Markdown = memo(function Markdown({ children, isWriting }: { children: string; isWriting?: boolean }) {
   return (
-    <div className="prose prose-sm max-w-none dark:prose-invert break-words leading-relaxed prose-blockquote:font-normal prose-blockquote:not-italic prose-p:first:mt-0 prose-p:last:mb-0 [&_blockquote_p]:before:content-none [&_blockquote_p]:after:content-none">
+    <div
+      className={cn(
+        'prose max-w-none break-words font-serif leading-[1.7] prose-headings:font-semibold prose-h1:text-xl prose-h2:text-xl prose-h3:text-lg prose-blockquote:font-normal prose-blockquote:not-italic prose-table:font-sans prose-p:first:mt-0 prose-p:last:mb-0 [&_blockquote_p]:before:content-none [&_blockquote_p]:after:content-none',
+        isWriting && 'is-writing',
+      )}
+    >
       <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>{children}</ReactMarkdown>
     </div>
   )

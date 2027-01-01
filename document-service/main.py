@@ -6,6 +6,7 @@ import asyncio
 import pymupdf
 import httpx
 import os
+import shutil
 import threading
 import uuid
 
@@ -19,6 +20,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+STORAGE_SERVICE_URL = os.getenv("STORAGE_SERVICE_URL", "http://storage-service:8005")
 UPLOAD_DIR = "uploads"
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 
@@ -66,8 +68,7 @@ async def upload_document(owner_id: int, file: UploadFile = File(...)):
     file_path = os.path.join(UPLOAD_DIR, f"{file_id}.pdf")
 
     with open(file_path, "wb") as f:
-        content = await file.read()
-        f.write(content)
+        await asyncio.to_thread(shutil.copyfileobj, file.file, f)
 
     try:
         # Extract text from PDF, off the event loop so other requests keep flowing
@@ -81,12 +82,12 @@ async def upload_document(owner_id: int, file: UploadFile = File(...)):
         # Store document metadata in storage service
         async with httpx.AsyncClient() as client:
             storage_response = await client.post(
-                "http://storage-service:8005/documents",
+                f"{STORAGE_SERVICE_URL}/documents",
                 json={
                     "owner_id": owner_id,
                     "filename": file.filename,
                     "file_path": file_path,
-                    "size": len(content),
+                    "size": os.path.getsize(file_path),
                     "page_count": page_count,
                     "status": "uploaded"
                 }
@@ -119,7 +120,7 @@ async def extract_document_text(doc_id: int):
     """Extract full text from document"""
     async with httpx.AsyncClient() as client:
         # Get document from storage
-        response = await client.get(f"http://storage-service:8005/documents/{doc_id}")
+        response = await client.get(f"{STORAGE_SERVICE_URL}/documents/{doc_id}")
 
         if response.status_code != 200:
             raise HTTPException(status_code=404, detail="Document not found")
@@ -148,7 +149,7 @@ async def extract_document_text(doc_id: int):
 async def get_page_text(doc_id: int, page_num: int):
     """Get text from specific page"""
     async with httpx.AsyncClient() as client:
-        response = await client.get(f"http://storage-service:8005/documents/{doc_id}")
+        response = await client.get(f"{STORAGE_SERVICE_URL}/documents/{doc_id}")
 
         if response.status_code != 200:
             raise HTTPException(status_code=404, detail="Document not found")

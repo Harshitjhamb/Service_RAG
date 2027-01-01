@@ -33,7 +33,7 @@ async def handle_query(sio, sid, data):
         "include_citations": true
     }
     """
-    logger.info(f"Query from {sid}: {data.get('question', '')[:50]}...")
+    logger.info(f"Query from {sid}")
 
     try:
         # A connection can outlive its login

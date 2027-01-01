@@ -2,6 +2,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Request
 import logging
 
+from config import CHAT_SERVICE_HOST
 from session import owner_of, user_room
 
 logger = logging.getLogger(__name__)
@@ -16,8 +17,8 @@ EVENTS = {
 
 
 def internal_only(request: Request):
-    """Other services call http://chat-service; browsers only ever see localhost"""
-    if request.url.hostname != "chat-service":
+    """Other services call CHAT_SERVICE_URL; browsers see another address"""
+    if request.url.hostname != CHAT_SERVICE_HOST:
         raise HTTPException(status_code=404, detail="Not Found")
 
 

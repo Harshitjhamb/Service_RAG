@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import conversations  # noqa: E402
 import database  # noqa: E402
 import documents  # noqa: E402
+import trees  # noqa: E402
 
 ANSWER = {"role": "assistant", "content": "An A.", "tokens": 120, "cost": 0.0058,
           "metadata": {"citations": [{"node_id": "0001", "section": "Grades", "start_page": 1, "end_page": 1}],
@@ -36,6 +37,7 @@ class StorageTests(unittest.TestCase):
         app = FastAPI()
         app.include_router(conversations.router)
         app.include_router(documents.router)
+        app.include_router(trees.router)
         self.client = TestClient(app)
 
     def create(self, title="Grades", doc_id=3, owner_id=1):
@@ -108,6 +110,15 @@ class StorageTests(unittest.TestCase):
         for path, body in (("/conversations", {"title": "a"}), ("/documents", {"filename": "a", "file_path": "x", "size": 1})):
             self.assertEqual(self.client.post(path, json=body).status_code, 422)
             self.assertEqual(self.client.get(path).status_code, 422)
+
+    def test_an_outline_leaves_out_the_text_at_every_level(self):
+        inner = {"title": "1.1", "start_index": 2, "end_index": 3, "node_id": "0002"}
+        outer = {"title": "1", "start_index": 1, "end_index": 3, "node_id": "0001", "summary": "All of it."}
+        full = [{**outer, "text": "long", "nodes": [{**inner, "text": "longer"}]}]
+        self.client.post("/trees", json={"doc_id": 3, "tree_data": full})
+        self.assertEqual(self.client.get("/trees/document/3").json()["tree_data"], full)
+        outline = self.client.get("/trees/document/3", params={"outline": True}).json()
+        self.assertEqual(outline["tree_data"], [{**outer, "nodes": [inner]}])
 
     def test_an_older_database_is_upgraded_and_belongs_to_the_first_account(self):
         chat = self.create(owner_id=5)

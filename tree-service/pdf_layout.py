@@ -23,7 +23,7 @@ from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from statistics import median
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple, Union
 
 import pymupdf
 
@@ -31,12 +31,13 @@ logger = logging.getLogger(__name__)
 pymupdf.no_recommend_layout()  # silences an advert printed to stdout by find_tables
 
 BBox = Tuple[float, float, float, float]
+PDF = Union[str, bytes]  # a path, which keeps large files out of memory, or the content
 
 # MuPDF is not thread-safe, and requests are parsed in worker threads.
 _MUPDF_LOCK = threading.Lock()
 # Below this size, starting processes costs more than it saves.
 PARALLEL_MIN_PAGES = 200
-MAX_PARSE_PROCESSES = 4
+MAX_PARSE_PROCESSES = int(os.getenv("MAX_PARSE_PROCESSES", "4"))
 
 # Ligatures are expanded ("fi", not a single glyph) so that keyword search works.
 TEXT_FLAGS = (
@@ -131,10 +132,15 @@ class _RawLine:
     block: int
 
 
-def parse_pdf(pdf_bytes: bytes) -> ParsedDocument:
+def _open_pdf(pdf: PDF) -> pymupdf.Document:
+    source = {"filename": pdf} if isinstance(pdf, str) else {"stream": pdf}
+    return pymupdf.open(**source, filetype="pdf")
+
+
+def parse_pdf(pdf: PDF) -> ParsedDocument:
     """Parse every page. CPU-bound: call it from a worker thread in async code."""
     with _MUPDF_LOCK:
-        doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
+        doc = _open_pdf(pdf)
         try:
             outline = doc.get_toc(simple=False)
             page_count = doc.page_count
@@ -145,42 +151,42 @@ def parse_pdf(pdf_bytes: bytes) -> ParsedDocument:
     workers = min(MAX_PARSE_PROCESSES, os.cpu_count() or 1)
     if page_count >= PARALLEL_MIN_PAGES and workers > 1:
         try:
-            pages = _parse_in_processes(pdf_bytes, page_count, workers)
+            pages = _parse_in_processes(pdf, page_count, workers)
         except Exception as exc:
             logger.warning("Parallel parsing failed (%s), retrying in one process", exc)
     if pages is None:
         with _MUPDF_LOCK:
-            pages = _parse_range(pdf_bytes, 0, page_count)
+            pages = _parse_range(pdf, 0, page_count)
 
     body_size = body_font_size(pages)
     _mark_furniture(pages, body_size)
     return ParsedDocument(pages=pages, outline=outline, body_size=body_size)
 
 
-def _parse_in_processes(pdf_bytes: bytes, page_count: int, workers: int) -> List[Page]:
+def _parse_in_processes(pdf: PDF, page_count: int, workers: int) -> List[Page]:
     step = -(-page_count // (workers * 4))  # small chunks, because tables cluster
     starts = range(0, page_count, step)
     context = multiprocessing.get_context("spawn")  # forking a threaded server can deadlock
-    with ProcessPoolExecutor(workers, context, _init_worker, (pdf_bytes,)) as pool:
+    with ProcessPoolExecutor(workers, context, _init_worker, (pdf,)) as pool:
         chunks = pool.map(_parse_worker_range, starts, [min(s + step, page_count) for s in starts])
         return [page for chunk in chunks for page in chunk]
 
 
-_worker_pdf: bytes = b""
+_worker_pdf: PDF = b""
 
 
-def _init_worker(pdf_bytes: bytes) -> None:
+def _init_worker(pdf: PDF) -> None:
     global _worker_pdf
-    _worker_pdf = pdf_bytes
+    _worker_pdf = pdf
 
 
 def _parse_worker_range(start: int, stop: int) -> List[Page]:
     return _parse_range(_worker_pdf, start, stop)
 
 
-def _parse_range(pdf_bytes: bytes, start: int, stop: int) -> List[Page]:
+def _parse_range(pdf: PDF, start: int, stop: int) -> List[Page]:
     pages = []
-    doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
+    doc = _open_pdf(pdf)
     try:
         for index in range(start, stop):
             page = doc[index]

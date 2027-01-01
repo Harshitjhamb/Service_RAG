@@ -10,6 +10,7 @@ from typing import Optional, Dict, Any
 import httpx
 import logging
 import os
+import tempfile
 
 from tree_builder import TreeBuildError, build_tree
 
@@ -30,6 +31,7 @@ app.add_middleware(
 # Service URLs
 STORAGE_SERVICE_URL = os.getenv("STORAGE_SERVICE_URL", "http://storage-service:8005")
 SETTINGS_SERVICE_URL = os.getenv("SETTINGS_SERVICE_URL", "http://settings-service:8007")
+CHAT_SERVICE_URL = os.getenv("CHAT_SERVICE_URL", "http://chat-service:8004")
 
 
 class TreeGenerationRequest(BaseModel):
@@ -76,6 +78,7 @@ async def generate_tree(request: TreeGenerationRequest):
     5. Return results
     """
     doc_id = request.doc_id
+    pdf_file = tempfile.NamedTemporaryFile(suffix=".pdf")  # deleted when closed
 
     try:
         logger.info(f"Starting tree generation for document {doc_id}")
@@ -83,7 +86,7 @@ async def generate_tree(request: TreeGenerationRequest):
         # Emit tree started event
         try:
             async with httpx.AsyncClient(timeout=5.0) as client:
-                await client.post("http://chat-service:8004/emit/tree-started", json={
+                await client.post(f"{CHAT_SERVICE_URL}/emit/tree-started", json={
                     "doc_id": doc_id,
                     "progress": 0,
                     "message": "Starting tree generation..."
@@ -102,12 +105,14 @@ async def generate_tree(request: TreeGenerationRequest):
 
         # Step 2: Get PDF file from storage
         async with httpx.AsyncClient(timeout=60.0) as client:
-            pdf_response = await client.get(f"{STORAGE_SERVICE_URL}/documents/{doc_id}/file")
-            if pdf_response.status_code != 200:
-                raise HTTPException(status_code=404, detail="PDF file not found")
-            pdf_bytes = pdf_response.content
+            async with client.stream("GET", f"{STORAGE_SERVICE_URL}/documents/{doc_id}/file") as pdf_response:
+                if pdf_response.status_code != 200:
+                    raise HTTPException(status_code=404, detail="PDF file not found")
+                async for chunk in pdf_response.aiter_bytes():
+                    pdf_file.write(chunk)
+        pdf_file.flush()
 
-        logger.info(f"Downloaded PDF: {len(pdf_bytes)} bytes")
+        logger.info(f"Downloaded PDF: {pdf_file.tell()} bytes")
 
         # Step 3: Get tree generation settings
         async with httpx.AsyncClient(timeout=30.0) as client:
@@ -143,7 +148,7 @@ async def generate_tree(request: TreeGenerationRequest):
         # Emit progress: Starting tree construction
         try:
             async with httpx.AsyncClient(timeout=5.0) as client:
-                await client.post("http://chat-service:8004/emit/tree-progress", json={
+                await client.post(f"{CHAT_SERVICE_URL}/emit/tree-progress", json={
                     "doc_id": doc_id,
                     "progress": 30,
                     "message": "Analyzing document structure..."
@@ -156,7 +161,7 @@ async def generate_tree(request: TreeGenerationRequest):
             """Emit progress updates to frontend via WebSocket"""
             try:
                 async with httpx.AsyncClient(timeout=5.0) as client:
-                    await client.post("http://chat-service:8004/emit/tree-progress", json={
+                    await client.post(f"{CHAT_SERVICE_URL}/emit/tree-progress", json={
                         "doc_id": doc_id,
                         "progress": progress,
                         "message": message
@@ -167,7 +172,7 @@ async def generate_tree(request: TreeGenerationRequest):
         # Step 5: Build the tree
         try:
             result = await build_tree(
-                pdf_bytes, tree_config, api_key,
+                pdf_file.name, tree_config, api_key,
                 progress_callback=emit_progress,
                 marker_markdown=request.marker_markdown,
             )
@@ -179,7 +184,7 @@ async def generate_tree(request: TreeGenerationRequest):
         # Emit progress: Tree generated
         try:
             async with httpx.AsyncClient(timeout=5.0) as client:
-                await client.post("http://chat-service:8004/emit/tree-progress", json={
+                await client.post(f"{CHAT_SERVICE_URL}/emit/tree-progress", json={
                     "doc_id": doc_id,
                     "progress": 80,
                     "message": f"Tree generated with {result['num_nodes']} nodes",
@@ -210,7 +215,7 @@ async def generate_tree(request: TreeGenerationRequest):
         # Emit progress: Saving
         try:
             async with httpx.AsyncClient(timeout=5.0) as client:
-                await client.post("http://chat-service:8004/emit/tree-progress", json={
+                await client.post(f"{CHAT_SERVICE_URL}/emit/tree-progress", json={
                     "doc_id": doc_id,
                     "progress": 95,
                     "message": "Finalizing..."
@@ -228,7 +233,7 @@ async def generate_tree(request: TreeGenerationRequest):
         # Emit completion event
         try:
             async with httpx.AsyncClient(timeout=5.0) as client:
-                await client.post("http://chat-service:8004/emit/tree-completed", json={
+                await client.post(f"{CHAT_SERVICE_URL}/emit/tree-completed", json={
                     "doc_id": doc_id,
                     "tree_id": tree_record['id'],
                     "progress": 100,
@@ -252,7 +257,7 @@ async def generate_tree(request: TreeGenerationRequest):
         # Emit error event
         try:
             async with httpx.AsyncClient(timeout=5.0) as client:
-                await client.post("http://chat-service:8004/emit/tree-error", json={
+                await client.post(f"{CHAT_SERVICE_URL}/emit/tree-error", json={
                     "doc_id": doc_id,
                     "message": str(he.detail),
                     "progress": 0
@@ -265,7 +270,7 @@ async def generate_tree(request: TreeGenerationRequest):
         # Emit error event
         try:
             async with httpx.AsyncClient(timeout=5.0) as client:
-                await client.post("http://chat-service:8004/emit/tree-error", json={
+                await client.post(f"{CHAT_SERVICE_URL}/emit/tree-error", json={
                     "doc_id": doc_id,
                     "message": f"Tree generation failed: {str(e)}",
                     "progress": 0
@@ -273,6 +278,8 @@ async def generate_tree(request: TreeGenerationRequest):
         except:
             pass
         raise HTTPException(status_code=500, detail=f"Tree generation failed: {str(e)}")
+    finally:
+        pdf_file.close()
 
 
 @app.get("/trees/{tree_id}")

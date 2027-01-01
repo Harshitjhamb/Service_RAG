@@ -9,24 +9,24 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { BookIcon } from '@/components/book-cover'
+import { ContentsSheet } from '@/components/documents/contents-sheet'
+import { PageStrip } from '@/components/page-strip'
 import { Markdown } from './markdown'
-import { AssistantRow, MessageBubble, type Message } from './message-bubble'
-import { ArrowUp, FileText, Loader2 } from 'lucide-react'
-import { cn, parseUtc, truncate } from '@/lib/utils'
+import { ChatMessage, type Message } from './message'
+import { NewChat, NoDocuments } from './new-chat'
+import { ArrowUp, BookOpen, Loader2 } from 'lucide-react'
+import { findSection, useOutline } from '@/hooks/use-outline'
+import { cn, parseUtc, truncate, withoutPdf } from '@/lib/utils'
 import {
   documentsApi,
   conversationsApi,
   type Document,
   type Message as SavedMessage,
+  type Section,
 } from '@/lib/api'
 import { useWebSocket, type QueryErrorEvent } from '@/lib/websocket'
 import toast from 'react-hot-toast'
-
-const SUGGESTIONS = [
-  'Summarise this document',
-  'What are the most important points?',
-  'Which topics does it cover?',
-]
 
 const MAX_INPUT_HEIGHT = 160 // px, then the question box scrolls
 const NEAR_BOTTOM = 120 // px, within which the chat follows an answer being written
@@ -44,6 +44,8 @@ const fromSaved = (saved: SavedMessage): Message => ({
 interface ChatInterfaceProps {
   conversationId: number | null // null starts a new chat, saved with its first question
   selectedDocument: string | null // the document a new chat starts with
+  draft: string // a question to start with, not sent yet
+  onOtherDocument: (docId: string) => void // a saved chat keeps its document, so this starts a new one
   onConversationCreated: (id: number) => void
   onQuestionSaved: () => void
   onNavigateToDocuments: () => void
@@ -53,13 +55,15 @@ interface ChatInterfaceProps {
 export function ChatInterface({
   conversationId,
   selectedDocument,
+  draft,
+  onOtherDocument,
   onConversationCreated,
   onQuestionSaved,
   onNavigateToDocuments,
 }: ChatInterfaceProps) {
   const [messages, setMessages] = useState<Message[]>([])
   const [loadingChat, setLoadingChat] = useState(conversationId !== null)
-  const [input, setInput] = useState('')
+  const [input, setInput] = useState(draft)
   const [isLoading, setIsLoading] = useState(false)
   const [documents, setDocuments] = useState<Document[]>([])
   const [selectedDocId, setSelectedDocId] = useState<string>('')
@@ -67,28 +71,28 @@ export function ChatInterface({
   const [streamedThinking, setStreamedThinking] = useState<string>('')
   const [streamedNodes, setStreamedNodes] = useState<string[]>([])
   const [streamedAnswer, setStreamedAnswer] = useState<string>('')
+  const [isContentsOpen, setIsContentsOpen] = useState(false)
+  const [shownSection, setShownSection] = useState<string | null>(null) // opened from a source
+  const outline = useOutline(selectedDocId ? parseInt(selectedDocId) : null)
 
   // A ref, because answers can arrive for a chat that was open before this one
   const conversationRef = useRef(conversationId)
   const onQuestionSavedRef = useRef(onQuestionSaved)
   onQuestionSavedRef.current = onQuestionSaved
   const scrollRef = useRef<HTMLDivElement>(null)
+  const isFollowingRef = useRef(true) // stays at the end of the chat, until the reader scrolls up
   const inputRef = useRef<HTMLTextAreaElement>(null)
 
   // WebSocket connection
-  const { isConnected, sendQuery, on, off } = useWebSocket()
+  const { isConnected, connectionStatus, sendQuery, on, off } = useWebSocket()
 
   useEffect(() => {
-    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight })
-  }, [messages])
+    if (isFollowingRef.current) scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight })
+  }, [messages, streamedThinking, streamedNodes, streamedAnswer])
 
-  // Follow an answer being written, unless the reader has scrolled up
-  useEffect(() => {
-    const area = scrollRef.current
-    if (area && area.scrollHeight - area.scrollTop - area.clientHeight < NEAR_BOTTOM) {
-      area.scrollTo({ top: area.scrollHeight })
-    }
-  }, [streamedThinking, streamedNodes, streamedAnswer])
+  const handleScroll = ({ currentTarget: area }: React.UIEvent) => {
+    isFollowingRef.current = area.scrollHeight - area.scrollTop - area.clientHeight < NEAR_BOTTOM
+  }
 
   // Let the question box grow with its text
   useEffect(() => {
@@ -97,6 +101,11 @@ export function ChatInterface({
     box.style.height = 'auto'
     box.style.height = `${Math.min(box.scrollHeight, MAX_INPUT_HEIGHT)}px`
   }, [input])
+
+  // A draft waits for the rest of the question
+  useEffect(() => {
+    if (draft && selectedDocId) inputRef.current?.focus()
+  }, [draft, selectedDocId])
 
   // Load the documents and the saved messages on mount
   useEffect(() => {
@@ -270,6 +279,7 @@ export function ChatInterface({
       }
     }
 
+    isFollowingRef.current = true
     setMessages((prev) => [
       ...prev,
       { id: `question-${Date.now()}`, role: 'user', content: question, timestamp: new Date() },
@@ -294,24 +304,43 @@ export function ChatInterface({
     }
   }
 
+  const chooseDocument = (docId: string) => {
+    if (conversationRef.current === null) setSelectedDocId(docId)
+    else if (docId !== selectedDocId) onOtherDocument(docId)
+  }
+
+  const openContents = (sectionId: string | null = null) => {
+    setShownSection(sectionId)
+    setIsContentsOpen(true)
+  }
+
+  const askAbout = (title: string) => {
+    setInput(`About "${title}": `)
+    inputRef.current?.focus()
+  }
+
   const selectedDoc = documents.find((d) => d.id.toString() === selectedDocId)
+  const pages = selectedDoc?.page_count ?? 0
   const canAsk = !!selectedDocId && isConnected && !isLoading && !loadingChat
   const isNewChat = messages.length === 0 && !isLoading && !loadingChat && !loadingDocs
 
   return (
     <div className="flex h-full flex-col">
-      <header className="flex h-16 shrink-0 items-center justify-between gap-4 border-b px-4 md:px-6">
+      <header className="flex h-16 shrink-0 items-center gap-2 border-b px-4 md:px-6">
         {documents.length > 0 ? (
-          <Select value={selectedDocId} onValueChange={setSelectedDocId}>
-            <SelectTrigger className="min-w-0 max-w-sm" aria-label="Document to ask about">
+          <Select value={selectedDocId} onValueChange={chooseDocument}>
+            <SelectTrigger
+              className="-ml-2 w-auto min-w-0 max-w-lg gap-2 border-transparent bg-transparent px-2 font-medium hover:bg-accent"
+              aria-label="Document to ask about"
+            >
               <SelectValue placeholder="Choose a document" />
             </SelectTrigger>
             <SelectContent>
               {documents.map((doc) => (
                 <SelectItem key={doc.id} value={doc.id.toString()}>
-                  <span className="flex min-w-0 items-center gap-2">
-                    <FileText className="h-4 w-4 shrink-0 text-muted-foreground" />
-                    <span className="truncate">{doc.filename}</span>
+                  <span className="flex min-w-0 items-center gap-2.5">
+                    <BookIcon documentId={doc.id} />
+                    <span className="truncate">{withoutPdf(doc.filename)}</span>
                   </span>
                 </SelectItem>
               ))}
@@ -320,37 +349,53 @@ export function ChatInterface({
         ) : (
           <h1 className="text-base font-semibold">Chat</h1>
         )}
-        <div role="status" className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
-          <span className={cn('h-2 w-2 rounded-full', isConnected ? 'bg-green-500' : 'bg-red-500')} />
-          <span className={cn(isConnected && 'max-md:sr-only')}>{isConnected ? 'Connected' : 'Disconnected'}</span>
-        </div>
+        <ConnectionStatus status={connectionStatus.status} />
+        {selectedDoc && (
+          <Button variant="ghost" size="sm" className="shrink-0 text-muted-foreground" aria-label="Contents" title="Contents" onClick={() => openContents()}>
+            <BookOpen size={16} className="md:mr-2" />
+            <span className="max-md:hidden">Contents</span>
+          </Button>
+        )}
       </header>
 
-      <div ref={scrollRef} className="flex-1 overflow-y-auto scrollbar-thin">
-        {isNewChat ? (
+      <div ref={scrollRef} className="flex-1 overflow-y-auto scrollbar-thin" onScroll={handleScroll}>
+        {isNewChat && documents.length === 0 && <NoDocuments onNavigateToDocuments={onNavigateToDocuments} />}
+        {isNewChat && selectedDoc && (
           <NewChat
-            documentName={selectedDoc?.filename}
-            hasDocuments={documents.length > 0}
+            document={selectedDoc}
+            sections={outline.sections}
             canAsk={canAsk}
             onAsk={ask}
-            onNavigateToDocuments={onNavigateToDocuments}
+            onOpenContents={openContents}
           />
-        ) : (
-          <div className="mx-auto max-w-3xl space-y-8 px-4 py-8 md:px-6">
+        )}
+        {!isNewChat && (
+          <div className="mx-auto max-w-2xl px-4 py-10 md:px-6">
             {loadingChat && <p className="text-sm text-muted-foreground">Loading chat...</p>}
             {messages.map((message) => (
-              <MessageBubble key={message.id} message={message} />
+              <ChatMessage
+                key={message.id}
+                message={message}
+                pages={pages}
+                onOpenSection={selectedDoc && openContents}
+              />
             ))}
             {isLoading && (
-              <AnswerInProgress thinking={streamedThinking} sectionCount={streamedNodes.length} answer={streamedAnswer} />
+              <AnswerInProgress
+                pages={pages}
+                sections={streamedNodes.flatMap((id) => findSection(outline.sections ?? [], id).slice(-1))}
+                sectionCount={streamedNodes.length}
+                thinking={streamedThinking}
+                answer={streamedAnswer}
+              />
             )}
           </div>
         )}
       </div>
 
       <div className="shrink-0 px-4 pb-4 md:px-6">
-        <div className="mx-auto max-w-3xl">
-          <div className="flex items-end gap-2 rounded-xl border border-input bg-card p-2 shadow-sm focus-within:border-ring focus-within:ring-1 focus-within:ring-ring">
+        <div className="mx-auto max-w-2xl">
+          <div className="flex items-end gap-2 rounded-xl border border-input bg-card p-2 shadow-sm transition-shadow focus-within:border-ring focus-within:shadow-md focus-within:ring-1 focus-within:ring-ring">
             <textarea
               ref={inputRef}
               rows={1}
@@ -360,7 +405,7 @@ export function ChatInterface({
               aria-label="Your question"
               placeholder={selectedDocId ? 'Ask about this document' : 'Choose a document first'}
               disabled={!selectedDocId || loadingChat}
-              className="flex-1 resize-none border-0 bg-transparent px-2 py-1.5 text-sm leading-6 placeholder:text-muted-foreground focus:outline-none focus:ring-0 disabled:cursor-not-allowed scrollbar-thin"
+              className="flex-1 resize-none border-0 bg-transparent px-2 py-1.5 leading-6 placeholder:text-muted-foreground focus:outline-none focus:ring-0 disabled:cursor-not-allowed scrollbar-thin"
             />
             <Button
               size="icon"
@@ -378,66 +423,54 @@ export function ChatInterface({
           </p>
         </div>
       </div>
+
+      {selectedDoc && (
+        <ContentsSheet
+          open={isContentsOpen}
+          onOpenChange={setIsContentsOpen}
+          document={selectedDoc}
+          outline={outline}
+          shownSection={shownSection}
+          onAsk={askAbout}
+        />
+      )}
     </div>
   )
 }
 
-interface NewChatProps {
-  documentName?: string
-  hasDocuments: boolean
-  canAsk: boolean
-  onAsk: (question: string) => void
-  onNavigateToDocuments: () => void
-}
-
-/** What a chat shows before its first question */
-function NewChat({ documentName, hasDocuments, canAsk, onAsk, onNavigateToDocuments }: NewChatProps) {
+/** Visible only while there is a problem */
+function ConnectionStatus({ status }: { status: 'connected' | 'disconnected' | 'error' }) {
   return (
-    <div className="mx-auto flex min-h-full max-w-xl flex-col items-center justify-center px-4 py-8 text-center">
-      <h2 className="text-2xl font-semibold tracking-tight">
-        {hasDocuments ? 'What would you like to know?' : 'Add a document to start'}
-      </h2>
-      <p className="mt-2 max-w-full break-words text-sm text-muted-foreground">
-        {!hasDocuments && 'Upload a PDF and generate its tree. Then you can ask questions about it here.'}
-        {hasDocuments && (documentName
-          ? <>Answers come from <span className="font-medium text-foreground">{documentName}</span>, with the pages they are based on.</>
-          : 'Choose a document above first.')}
-      </p>
-      {hasDocuments ? (
-        <div className="mt-6 flex flex-wrap justify-center gap-2">
-          {SUGGESTIONS.map((question) => (
-            <Button key={question} variant="outline" size="sm" disabled={!canAsk} onClick={() => onAsk(question)}>
-              {question}
-            </Button>
-          ))}
-        </div>
-      ) : (
-        <Button className="mt-6" onClick={onNavigateToDocuments}>Go to documents</Button>
-      )}
-    </div>
+    <p role="status" className="ml-auto shrink-0 text-xs text-muted-foreground">
+      {status === 'connected' && <span className="sr-only">Connected</span>}
+      {status === 'disconnected' && 'Connecting...'}
+      {status === 'error' && <span className="text-destructive">Not connected. Reload the page.</span>}
+    </p>
   )
 }
 
 interface AnswerInProgressProps {
+  pages: number
+  sections: Section[] // the ones being read
+  sectionCount: number // known even if the outline did not load
   thinking: string
-  sectionCount: number
   answer: string
 }
 
 /** The three steps of an answer: find the sections, read them, write */
-function AnswerInProgress({ thinking, sectionCount, answer }: AnswerInProgressProps) {
+function AnswerInProgress({ pages, sections, sectionCount, thinking, answer }: AnswerInProgressProps) {
   const reading = `Reading ${sectionCount} ${sectionCount === 1 ? 'section' : 'sections'}...`
   return (
-    <AssistantRow>
-      {answer ? <Markdown>{answer}</Markdown> : (
+    <div className="rise mt-4">
+      <PageStrip pages={pages} ranges={sections} isSearching={sectionCount === 0} isNew className="mb-6" />
+      {answer ? <Markdown isWriting>{answer}</Markdown> : (
         <>
-          <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Loader2 size={14} className="animate-spin" />
+          <p role="status" className="text-sm font-medium">
             {sectionCount ? reading : 'Finding the right sections...'}
           </p>
-          {thinking && <p className="mt-2 border-l-2 pl-3 text-sm text-muted-foreground">{thinking}</p>}
+          {thinking && <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{thinking}</p>}
         </>
       )}
-    </AssistantRow>
+    </div>
   )
 }

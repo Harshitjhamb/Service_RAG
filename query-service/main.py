@@ -59,7 +59,7 @@ class QueryResponse(BaseModel):
 # Keyword indexes of recently queried trees, keyed by tree id. Trees are never edited in
 # place: regenerating one creates a new id.
 _index_cache: "OrderedDict[int, TreeIndex]" = OrderedDict()
-INDEX_CACHE_SIZE = 4
+INDEX_CACHE_SIZE = int(os.getenv("INDEX_CACHE_SIZE", "4"))
 
 async def get_tree_index(tree_record: Dict[str, Any]) -> TreeIndex:
     """Build or reuse the keyword index for a stored tree"""
@@ -300,7 +300,6 @@ Directly return the final JSON structure. Do not output anything else."""
     if not node_list and len(index.pages) <= SHORT_DOCUMENT_PAGES:
         node_list = list(index.order)  # cheaper to read it all than to miss the answer
 
-    logger.info(f"LLM thinking: {thinking}")
     logger.info(f"Selected {len(node_list)} nodes: {node_list}")
     return node_list, thinking, tokens
 
@@ -501,7 +500,7 @@ async def query_document(request: QueryRequest):
     Stage 1: Tree search - LLM picks relevant nodes, combined with exact keyword matches
     Stage 2: Answer generation - answers from node text, or backtracks to more sections
     """
-    logger.info(f"Processing query for document {request.document_id}: {request.question}")
+    logger.info(f"Processing query for document {request.document_id}")
 
     try:
         # Get configuration

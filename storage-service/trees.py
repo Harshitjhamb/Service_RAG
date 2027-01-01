@@ -63,9 +63,17 @@ async def get_tree(tree_id: int):
     }
 
 
+def without_text(sections: list) -> list:
+    """The sections with their titles, pages and summaries. The text of a large book takes many megabytes."""
+    return [
+        {key: without_text(value) if key == "nodes" else value for key, value in section.items() if key != "text"}
+        for section in sections
+    ]
+
+
 @router.get("/document/{doc_id}")
-async def get_tree_by_document(doc_id: int):
-    """Get tree by document ID"""
+async def get_tree_by_document(doc_id: int, outline: bool = False):
+    """Get tree by document ID. An outline leaves out the text."""
     conn = get_db_connection()
     cursor = conn.cursor()
 
@@ -82,9 +90,10 @@ async def get_tree_by_document(doc_id: int):
     if not result:
         raise HTTPException(status_code=404, detail="Tree not found for this document")
 
+    tree_data = json.loads(result[2])
     return {
         "id": result[0],
         "doc_id": result[1],
-        "tree_data": json.loads(result[2]),
+        "tree_data": without_text(tree_data) if outline else tree_data,
         "created_at": result[3]
     }

@@ -32,6 +32,7 @@ export interface User {
 
 export interface AuthStatus {
   has_accounts: boolean
+  needs_signup_code: boolean
   user: User | null
 }
 
@@ -49,7 +50,7 @@ export const authApi = {
     return response.data
   },
 
-  signUp: async (form: SecurityQuestion & { username: string; password: string }): Promise<User> => {
+  signUp: async (form: SecurityQuestion & { username: string; password: string; code: string }): Promise<User> => {
     const response = await api.post<User>('/api/auth/signup', form)
     return response.data
   },
@@ -108,9 +109,9 @@ export interface Document {
 
 export const documentsApi = {
   /**
-   * Upload a PDF document
+   * Upload a PDF document. onProgress gets the sent part as a percentage.
    */
-  upload: async (file: File): Promise<Document> => {
+  upload: async (file: File, onProgress: (percent: number) => void): Promise<Document> => {
     const formData = new FormData()
     formData.append('file', file)
 
@@ -118,7 +119,8 @@ export const documentsApi = {
       headers: {
         'Content-Type': 'multipart/form-data',
       },
-      timeout: 60000, // 1 minute for upload
+      timeout: 600000, // 10 minutes, for large files on slow connections
+      onUploadProgress: ({ progress = 0 }) => onProgress(Math.round(progress * 100)),
     })
 
     return response.data
@@ -171,6 +173,29 @@ export interface Tree {
   created_at: string
 }
 
+/** An entry in a document's table of contents */
+export interface Section {
+  id: string
+  title: string
+  start: number
+  end: number
+  summary?: string
+  sections: Section[]
+}
+
+/** Section IDs can be switched off in the settings, so a section without one gets its position */
+const toSections = (nodes: TreeNode[], parent = ''): Section[] => nodes.map((node, index) => {
+  const id = node.node_id ?? `${parent}${index}.`
+  return {
+    id,
+    title: node.title,
+    start: node.start_index,
+    end: node.end_index,
+    summary: node.summary,
+    sections: toSections(node.nodes ?? [], id),
+  }
+})
+
 export const treeApi = {
   /**
    * Generate tree for a document
@@ -199,11 +224,11 @@ export const treeApi = {
   },
 
   /**
-   * Get tree structure for viewing (simplified format)
+   * Get a document's table of contents
    */
-  getTree: async (docId: number): Promise<{ tree: TreeNode[] }> => {
-    const treeData = await treeApi.getByDocId(docId)
-    return { tree: treeData.tree_data }
+  getOutline: async (docId: number): Promise<Section[]> => {
+    const response = await api.get<Tree>(`/api/trees/document/${docId}`, { params: { outline: true } })
+    return toSections(response.data.tree_data)
   },
 }
 

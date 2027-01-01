@@ -1,0 +1,18 @@
+# Runs the app on https://render.com. See "Deploy on Render" in the README.
+services:
+  - type: web
+    name: service-rag
+    runtime: docker
+    region: singapore
+    healthCheckPath: /api/auth/status
+    plan: free
+    # The free plan deletes all accounts, chats and documents whenever the app restarts or sleeps.
+    # To keep them, use these lines in place of "plan: free":
+    # plan: 0.5c-512mb
+    # disk:
+    #   name: data
+    #   mountPath: /data
+    #   sizeGB: 1
+    envVars:
+      - key: OPENAI_API_KEY
+        sync: false # Render asks for it

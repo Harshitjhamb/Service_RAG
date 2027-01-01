@@ -1,0 +1,14 @@
+# For the Dockerfile in this folder
+.git
+.env
+volumes
+**/node_modules
+**/.next
+**/__pycache__
+**/tests
+*/data
+*/uploads
+*.md
+*.png
+*.yml
+*.yaml

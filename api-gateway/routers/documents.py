@@ -20,9 +20,7 @@ async def upload_document(
         if not client:
             raise HTTPException(status_code=503, detail="Document service unavailable")
 
-        # Read file content
-        content = await file.read()
-        files = {"file": (file.filename, content, file.content_type)}
+        files = {"file": (file.filename, file.file, file.content_type)}  # sent in pieces to save memory
 
         # Make request with automatic retries
         response = await client.post("/upload", params={"owner_id": user.id}, files=files)

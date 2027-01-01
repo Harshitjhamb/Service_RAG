@@ -100,9 +100,11 @@ class GatewayTests(unittest.TestCase):
         return TestClient(STORAGE.app).post(path, json=body).json()["id"]
 
     def routes(self):
-        for route in main.app.routes:
-            for method in route.methods - {"HEAD", "OPTIONS"}:
-                yield method, route.path
+        for path, methods in main.app.openapi()["paths"].items():
+            for method in methods:
+                yield method.upper(), path
+        for path in ("/docs", "/docs/oauth2-redirect", "/openapi.json", "/redoc"):
+            yield "GET", path
 
     # ---- logging in
 
@@ -118,14 +120,14 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(self.forwarded, [])
 
     def test_sign_up_login_and_logout(self):
-        self.assertEqual(self.asha.get("/api/auth/status").json(), {"has_accounts": False, "user": None})
+        self.assertEqual(self.asha.get("/api/auth/status").json(), {"has_accounts": False, "needs_signup_code": False, "user": None})
         created = self.sign_up(self.asha, "asha")
         asha = {"id": 1, "username": "asha", "is_admin": True, "has_security_question": True}
         self.assertEqual(created.json(), asha)  # the token is only in the cookie
         cookie = created.headers["set-cookie"].lower()
         self.assertIn("httponly", cookie)
         self.assertIn("samesite=strict", cookie)
-        self.assertEqual(self.asha.get("/api/auth/status").json(), {"has_accounts": True, "user": asha})
+        self.assertEqual(self.asha.get("/api/auth/status").json(), {"has_accounts": True, "needs_signup_code": False, "user": asha})
         self.assertEqual(self.asha.get("/api/chat/info").status_code, 200)
 
         stolen = dict(self.asha.cookies)
@@ -259,6 +261,21 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(checked, 13)
         self.assertEqual(self.forwarded, [])
         self.assertEqual(self.asha.get("/api/settings/model").status_code, 200)
+
+    def test_outlines_come_without_text(self):
+        self.sign_up(self.asha, "asha")
+        doc = self.storage("/documents", owner_id=1, filename="resume.pdf", file_path="x", size=1)
+        self.storage("/trees", doc_id=doc, tree_data=[{"title": "Resume", "text": "long"}])
+        for query, tree in (("", [{"title": "Resume", "text": "long"}]), ("?outline=true", [{"title": "Resume"}])):
+            self.assertEqual(self.asha.get(f"/api/trees/document/{doc}{query}").json()["tree_data"], tree)
+
+    def test_a_failed_document_says_why(self):
+        self.sign_up(self.asha, "asha")
+        doc = self.storage("/documents", owner_id=1, filename="scan.pdf", file_path="x", size=1)
+        scanned = httpx.MockTransport(lambda _: httpx.Response(422, json={"detail": "This PDF has no text layer."}))
+        main.service_registry.get("trees").async_client = httpx.AsyncClient(transport=scanned, base_url="http://trees")
+        reply = self.asha.post(f"/api/trees/generate/{doc}")
+        self.assertEqual((reply.status_code, reply.json()["detail"]), (422, "This PDF has no text layer."))
 
     def test_asking_for_missing_items_does_not_cut_off_everyone(self):
         self.sign_up(self.asha, "asha")

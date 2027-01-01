@@ -1,4 +1,5 @@
 """Shared dependencies for API Gateway"""
+import os
 from typing import Optional
 
 from circuitbreaker import CircuitBreakerError
@@ -9,13 +10,19 @@ import httpx
 from service_client import ServiceRegistry
 
 SESSION_COOKIE = "service_rag_session"  # also read by the chat service
-ALLOWED_ORIGINS = ["http://localhost:3000", "http://frontend:3000"]
+ALLOWED_ORIGINS = os.getenv("ALLOWED_ORIGINS", "http://localhost:3000").split(",")
+
+
+def service_url(name: str, port: int) -> str:
+    """Where a service runs, such as STORAGE_SERVICE_URL. By default, its name in docker-compose.yml."""
+    return os.getenv(f"{name.upper()}_SERVICE_URL", f"http://{name}-service:{port}")
+
 
 # Global service registry instance
 service_registry = ServiceRegistry()
 
 # Separate from the registry: a wrong password must not be retried or open the circuit breaker.
-auth_client = httpx.AsyncClient(base_url="http://settings-service:8007", timeout=10.0)
+auth_client = httpx.AsyncClient(base_url=service_url("settings", 8007), timeout=10.0)
 
 def get_service_registry() -> ServiceRegistry:
     """Dependency to inject service registry"""

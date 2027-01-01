@@ -1,0 +1,33 @@
+# The only way in from the internet. When DOMAIN is a domain, Caddy gets and renews its HTTPS
+# certificate by itself. Visitors always use HTTPS, so the gateway may set a secure cookie.
+{$DOMAIN} {
+	encode
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy no-referrer
+		-Server
+	}
+	request_body {
+		max_size 101MB
+	}
+
+	handle /api/* {
+		reverse_proxy {$GATEWAY:api-gateway:8000} {
+			header_up X-Forwarded-Proto https
+		}
+	}
+	handle /socket.io/* {
+		reverse_proxy {$CHAT:chat-service:8004}
+	}
+	handle {
+		root /srv
+		file_server
+		# These files get a new name whenever they change. Everything else is checked for updates.
+		@hashed path /_next/static/*
+		@other not path /_next/static/*
+		header @hashed Cache-Control "public, max-age=31536000, immutable"
+		header @other Cache-Control no-cache
+	}
+}

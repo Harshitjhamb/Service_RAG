@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { Brand } from '@/components/brand'
 import { ThemeToggle } from '@/components/theme-toggle'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { WelcomePanel } from '@/components/auth/welcome-panel'
 import {
   checkNewPassword,
   Field,
@@ -19,16 +19,17 @@ type Screen = 'login' | 'signup' | 'forgot'
 
 interface AuthFormsProps {
   initialScreen: Screen
+  needsCode: boolean // signing up needs an invite code
   onSuccess: (user: User) => void
 }
 
 /** Everything a visitor can do before logging in */
-export function AuthForms({ initialScreen, onSuccess }: AuthFormsProps) {
+export function AuthForms({ initialScreen, needsCode, onSuccess }: AuthFormsProps) {
   const [screen, setScreen] = useState<Screen>(initialScreen)
   const [username, setUsername] = useState('') // kept when switching screens
   const props = { username, onUsername: setUsername, onSuccess, onSwitch: setScreen }
 
-  if (screen === 'signup') return <SignUpForm {...props} />
+  if (screen === 'signup') return <SignUpForm {...props} needsCode={needsCode} />
   if (screen === 'forgot') return <ForgotPasswordForm {...props} />
   return <LogInForm {...props} />
 }
@@ -68,14 +69,15 @@ function LogInForm({ username, onUsername, onSuccess, onSwitch }: FormProps) {
   )
 }
 
-function SignUpForm({ username, onUsername, onSuccess, onSwitch }: FormProps) {
+function SignUpForm({ username, needsCode, onUsername, onSuccess, onSwitch }: FormProps & { needsCode: boolean }) {
+  const [code, setCode] = useState('')
   const [password, setPassword] = useState('')
   const [repeated, setRepeated] = useState('')
   const [question, setQuestion] = useState('')
   const [answer, setAnswer] = useState('')
   const { error, isBusy, submit } = useSubmit(async () => {
     checkNewPassword(password, repeated)
-    onSuccess(await authApi.signUp({ username, password, question, answer }))
+    onSuccess(await authApi.signUp({ username, password, question, answer, code }))
   })
 
   return (
@@ -95,6 +97,17 @@ function SignUpForm({ username, onUsername, onSuccess, onSwitch }: FormProps) {
           onQuestion={setQuestion}
           onAnswer={setAnswer}
         />
+        {needsCode && (
+          <Field
+            id="code"
+            label="Invite code"
+            value={code}
+            onChange={(e) => setCode(e.target.value)}
+            autoComplete="off"
+            autoCapitalize="none"
+            maxLength={128}
+          />
+        )}
         <FormError message={error} />
         <Button type="submit" className="w-full" disabled={isBusy}>Sign up</Button>
       </form>
@@ -194,16 +207,17 @@ interface AuthCardProps {
 
 function AuthCard({ title, description, children }: AuthCardProps) {
   return (
-    <div className="relative flex min-h-dvh flex-col items-center justify-center gap-6 bg-muted px-4 py-16 dark:bg-background">
-      <ThemeToggle size="icon" className="absolute right-4 top-4" />
-      <Brand />
-      <Card className="w-full max-w-sm">
-        <CardHeader>
-          <CardTitle className="text-xl">{title}</CardTitle>
-          {description && <CardDescription>{description}</CardDescription>}
-        </CardHeader>
-        <CardContent>{children}</CardContent>
-      </Card>
+    <div className="flex min-h-dvh">
+      <WelcomePanel />
+      <div className="relative flex min-w-0 flex-1 flex-col items-center justify-center px-5 py-16">
+        <ThemeToggle size="icon" className="absolute right-4 top-4 text-muted-foreground" />
+        <div className="w-full max-w-sm">
+          <div className="mb-10 lg:hidden"><Brand /></div>
+          <h1 className="font-serif text-3xl font-semibold tracking-tight">{title}</h1>
+          {description && <p className="mt-2 text-sm text-muted-foreground">{description}</p>}
+          <div className="mt-7">{children}</div>
+        </div>
+      </div>
     </div>
   )
 }
@@ -225,7 +239,7 @@ function UsernameField({ value, onChange }: { value: string; onChange: (value: s
 
 function SwitchLink({ text, link, onClick }: { text: string; link: string; onClick: () => void }) {
   return (
-    <p className="mt-4 border-t pt-4 text-center text-sm text-muted-foreground">
+    <p className="mt-5 border-t pt-5 text-center text-sm text-muted-foreground">
       {text}{' '}
       <Button type="button" variant="link" className="h-auto p-0" onClick={onClick}>{link}</Button>
     </p>

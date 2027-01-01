@@ -9,6 +9,7 @@ class Credentials(BaseModel):
 class SignUp(Credentials):
     question: str
     answer: str
+    code: str = ""
 
 class ForgottenPassword(BaseModel):
     username: str
