@@ -140,7 +140,10 @@ export function ChatInterface({ selectedDocument, onNavigateToDocuments }: ChatI
       setMessages((prev) => [...prev, errorMessage])
       setIsLoading(false)
       setCurrentQuestionId(null)
-      setThinkingProcess(null)
+      setStreamedThinking('')
+      setStreamedNodes([])
+      setStreamedAnswer('')
+      setIsStreamingAnswer(false)
       toast.error(`Query failed: ${data.message}`)
     }
 

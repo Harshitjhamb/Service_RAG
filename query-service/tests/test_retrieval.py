@@ -7,6 +7,8 @@ import sys
 import unittest
 from unittest import mock
 
+import httpx
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import main  # noqa: E402
@@ -160,6 +162,14 @@ class QueryFlowTests(unittest.TestCase):
     def test_unreadable_selection_falls_back_to_keywords(self):
         response, _ = self.ask(["sorry, no JSON here", "Ok."], question="hit time")
         self.assertEqual(response.relevant_nodes[0], "0004")
+
+    def test_missing_api_key_says_what_to_do(self):
+        reply = httpx.Response(404, json={"detail": "No API key found"})
+        with mock.patch.object(httpx.AsyncClient, "get", mock.AsyncMock(return_value=reply)):
+            with self.assertRaises(main.HTTPException) as caught:
+                asyncio.run(main.get_api_key())
+        self.assertEqual(caught.exception.status_code, 400)
+        self.assertIn("Settings", caught.exception.detail)
 
 
 if __name__ == "__main__":

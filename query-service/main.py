@@ -147,8 +147,11 @@ async def get_api_key() -> str:
             if response.status_code == 200:
                 data = response.json()
                 return data.get("key", "")
-            else:
-                raise HTTPException(status_code=500, detail="Failed to get API key")
+            if response.status_code == 404:
+                raise HTTPException(status_code=400, detail="No OpenAI API key saved. Add one in Settings.")
+            raise HTTPException(status_code=500, detail="Failed to get API key")
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error getting API key: {e}")
         raise HTTPException(status_code=500, detail=f"Failed to get API key: {str(e)}")
