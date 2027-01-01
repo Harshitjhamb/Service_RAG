@@ -1,7 +1,7 @@
 """Account endpoints, called by the gateway and the chat service"""
 from fastapi import APIRouter, Header, HTTPException
 import auth
-from models import Credentials, ForgottenPassword, PasswordChange, PasswordReset, SecurityQuestion, SignUp
+from models import Credentials, ForgottenPassword, PasswordChange, PasswordReset, SecurityQuestion, SignUp, SignUpCheck
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -32,6 +32,11 @@ def status():
 @router.post("/signup")
 def sign_up(form: SignUp):
     return _start(auth.sign_up, form.username, form.password, form.question, form.answer, form.code)
+
+
+@router.post("/check")
+def check_sign_up(form: SignUpCheck):
+    return auth.check_sign_up(form.username, form.password)
 
 
 @router.post("/login")

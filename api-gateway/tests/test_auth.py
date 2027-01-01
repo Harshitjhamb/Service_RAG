@@ -150,6 +150,13 @@ class GatewayTests(unittest.TestCase):
             self.log_in(self.ben, "asha", "wrong")
         self.assertEqual(self.log_in(self.ben, "asha").status_code, 429)
 
+    def test_the_sign_up_form_is_checked_without_a_login(self):
+        self.sign_up(self.asha, "asha")
+        for username, password, expected in (("Asha", "asha2027", {"username_taken": True, "easy_to_guess": True}),
+                                             ("ben", PASSWORD, {"username_taken": False, "easy_to_guess": False})):
+            reply = self.ben.post("/api/auth/check", json={"username": username, "password": password})
+            self.assertEqual((reply.status_code, reply.json()), (200, expected))
+
     def test_forgotten_password(self):
         self.sign_up(self.asha, "asha")
         other = self.browser()
