@@ -29,6 +29,12 @@ export function useOutline(documentId: number | null): Outline {
   return { sections: loaded?.documentId === documentId ? loaded.sections : null, error, reload }
 }
 
+/** The innermost section that a page is in. A page where one ends and the next begins counts for the later one. */
+export function sectionAt(sections: Section[], page: number): Section | undefined {
+  const around = sections.filter(({ start, end }) => start <= page && page <= end).pop()
+  return around && (sectionAt(around.sections, page) ?? around)
+}
+
 /** The section with this ID, after all the sections it is inside of. Empty if there is none. */
 export function findSection(sections: Section[], id: string): Section[] {
   for (const section of sections) {

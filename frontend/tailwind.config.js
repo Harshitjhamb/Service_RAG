@@ -17,7 +17,7 @@ module.exports = {
         background: color('background'),
         foreground: color('foreground'),
         sidebar: color('sidebar'),
-        highlight: color('highlight'),
+        highlight: { DEFAULT: color('highlight'), edge: color('highlight-edge') },
         primary: pair('primary'),
         secondary: pair('secondary'),
         destructive: pair('destructive'),

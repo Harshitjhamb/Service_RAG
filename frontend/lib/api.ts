@@ -120,7 +120,33 @@ export interface Document {
   tree_id: number | null
 }
 
+/** Lines of a page, each as x, y, width and height in fractions of the page */
+export interface Passage {
+  page: number
+  marks: [number, number, number, number][]
+  is_best: boolean
+}
+
 export const documentsApi = {
+  /**
+   * The address of a page's image. The date tells apart documents that got the same ID on a server that lost its data.
+   */
+  pageImage: ({ id, created_at }: Document, page: number, width: number): string =>
+    api.getUri({ url: `/api/documents/${id}/pages/${page}/image`, params: { width, v: created_at } }),
+
+  /**
+   * The address of the PDF, opened at a page
+   */
+  file: ({ id }: Document, page: number): string => `${api.getUri({ url: `/api/documents/${id}/file` })}#page=${page}`,
+
+  /**
+   * The lines on these pages that are closest to a text
+   */
+  findPassages: async (id: number, search: { text: string; start: number; end: number }): Promise<Passage[]> => {
+    const response = await api.post<{ passages: Passage[] }>(`/api/documents/${id}/passages`, search)
+    return response.data.passages
+  },
+
   /**
    * Upload a PDF document. onProgress gets the sent part as a percentage.
    */

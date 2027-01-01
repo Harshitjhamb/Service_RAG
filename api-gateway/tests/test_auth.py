@@ -228,7 +228,7 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual((listed(self.asha), listed(self.ben)), ((1, 1), (0, 0)))
 
         # Every route with an ID in it, so a new one cannot be forgotten
-        ids = {"doc_id": doc, "tree_id": tree, "conv_id": chat}
+        ids = {"doc_id": doc, "tree_id": tree, "conv_id": chat, "page": 1}
         checked = 0
         for method, path in sorted(self.routes()):
             if "{" not in path or "/emit/" in path:
@@ -237,7 +237,7 @@ class GatewayTests(unittest.TestCase):
             missing = self.ben.request(method, re.sub(r"\{[^}]+\}", "999", path))
             self.assertEqual((theirs.status_code, theirs.json()), (404, missing.json()), f"{method} {path}")
             checked += 1
-        self.assertEqual(checked, 7)
+        self.assertEqual(checked, 10)
         question = {"question": "Name?", "document_id": doc}
         self.assertEqual(self.ben.post("/api/query", json=question).status_code, 404)
         self.assertEqual(self.forwarded, [])
@@ -250,6 +250,28 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(self.asha.delete(f"/api/conversations/{chat}").status_code, 200)
         self.assertEqual(self.asha.delete(f"/api/documents/{doc}").status_code, 200)
         self.assertEqual(listed(self.asha), (0, 0))
+
+    def test_the_owner_can_read_the_pages(self):
+        self.sign_up(self.asha, "asha")
+        with open("data/book.pdf", "wb") as file:
+            file.write(b"%PDF-1.7 pages")
+        doc = self.storage("/documents", owner_id=1, filename="Füße & more.pdf", file_path="data/book.pdf", size=14)
+
+        file = self.asha.get(f"/api/documents/{doc}/file")
+        self.assertEqual((file.status_code, file.content), (200, b"%PDF-1.7 pages"))
+        self.assertEqual(file.headers["content-type"], "application/pdf")
+        self.assertEqual(file.headers["content-disposition"], "inline; filename*=UTF-8''F%C3%BC%C3%9Fe%20%26%20more.pdf")
+
+        image = self.asha.get(f"/api/documents/{doc}/pages/3/image?width=800")
+        self.assertEqual((image.status_code, image.headers["content-type"]), (200, "image/jpeg"))
+        self.assertIn("private", image.headers["cache-control"])
+        search = {"text": "An answer", "start": 1, "end": 2}
+        self.assertEqual(self.asha.post(f"/api/documents/{doc}/passages", json=search).status_code, 200)
+        self.assertEqual(self.forwarded, [("documents", f"/documents/{doc}/pages/3/image", {"width": "800"}),
+                                          ("documents", f"/documents/{doc}/passages", {})])
+
+        os.remove("data/book.pdf")
+        self.assertEqual(self.asha.get(f"/api/documents/{doc}/file").status_code, 404)
 
     def test_uploads_belong_to_the_user(self):
         self.sign_up(self.asha, "asha")
