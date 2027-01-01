@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { Brand } from '@/components/brand'
 import { ThemeToggle } from '@/components/theme-toggle'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { WelcomePanel } from '@/components/auth/welcome-panel'
 import {
   checkNewPassword,
   Field,
@@ -207,16 +207,17 @@ interface AuthCardProps {
 
 function AuthCard({ title, description, children }: AuthCardProps) {
   return (
-    <div className="relative flex min-h-dvh flex-col items-center justify-center gap-6 bg-muted px-4 py-16 dark:bg-background">
-      <ThemeToggle size="icon" className="absolute right-4 top-4" />
-      <Brand />
-      <Card className="w-full max-w-sm">
-        <CardHeader>
-          <CardTitle className="text-xl">{title}</CardTitle>
-          {description && <CardDescription>{description}</CardDescription>}
-        </CardHeader>
-        <CardContent>{children}</CardContent>
-      </Card>
+    <div className="flex min-h-dvh">
+      <WelcomePanel />
+      <div className="relative flex min-w-0 flex-1 flex-col items-center justify-center px-5 py-16">
+        <ThemeToggle size="icon" className="absolute right-4 top-4 text-muted-foreground" />
+        <div className="w-full max-w-sm">
+          <div className="mb-10 lg:hidden"><Brand /></div>
+          <h1 className="font-serif text-3xl font-semibold tracking-tight">{title}</h1>
+          {description && <p className="mt-2 text-sm text-muted-foreground">{description}</p>}
+          <div className="mt-7">{children}</div>
+        </div>
+      </div>
     </div>
   )
 }
@@ -238,7 +239,7 @@ function UsernameField({ value, onChange }: { value: string; onChange: (value: s
 
 function SwitchLink({ text, link, onClick }: { text: string; link: string; onClick: () => void }) {
   return (
-    <p className="mt-4 border-t pt-4 text-center text-sm text-muted-foreground">
+    <p className="mt-5 border-t pt-5 text-center text-sm text-muted-foreground">
       {text}{' '}
       <Button type="button" variant="link" className="h-auto p-0" onClick={onClick}>{link}</Button>
     </p>

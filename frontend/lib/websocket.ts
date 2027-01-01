@@ -46,18 +46,10 @@ export interface QueryErrorEvent {
   conversation_id: number
 }
 
-export interface TreeProgressEvent {
-  document_id: number
-  status: string
-  progress?: number
-  message?: string
-}
-
 export interface TreeEvent {
-  document_id: number
-  tree_id?: number
-  message?: string
-  error?: string
+  doc_id: number
+  message: string
+  progress?: number // in percent
 }
 
 export interface DocumentUpdateEvent {
@@ -197,7 +189,7 @@ class WebSocketManager {
       this.emit('tree:started', data)
     })
 
-    this.socket.on('tree:progress', (data: TreeProgressEvent) => {
+    this.socket.on('tree:progress', (data: TreeEvent) => {
       this.emit('tree:progress', data)
     })
 
@@ -206,7 +198,7 @@ class WebSocketManager {
     })
 
     this.socket.on('tree:error', (data: TreeEvent) => {
-      console.error('Tree: Generation error -', data.error)
+      console.error('Tree: Generation error -', data.message)
       this.emit('tree:error', data)
     })
 

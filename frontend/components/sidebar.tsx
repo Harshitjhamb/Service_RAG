@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import toast from 'react-hot-toast'
 import { useAuth } from '@/components/auth/auth-gate'
+import { BookIcon } from '@/components/book-cover'
 import { Brand } from '@/components/brand'
 import { ThemeToggle } from '@/components/theme-toggle'
 import { Button } from '@/components/ui/button'
@@ -117,6 +118,7 @@ export function Sidebar({
 
   const row = cn('w-full', isCollapsed ? 'px-0' : 'justify-start px-3') // a full-width button
   const label = cn('ml-3 truncate', isCollapsed && 'hidden')
+  const footerButton = 'h-9 w-9 shrink-0 text-muted-foreground'
 
   return (
     <>
@@ -125,7 +127,7 @@ export function Sidebar({
       )}
       <aside
         className={cn(
-          'flex shrink-0 flex-col border-r bg-card',
+          'flex shrink-0 flex-col border-r bg-sidebar',
           isCollapsed ? 'w-16' : 'w-72 max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-40 max-md:shadow-xl'
         )}
       >
@@ -178,7 +180,7 @@ export function Sidebar({
               aria-label="Search chats"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="h-9 pl-9"
+              className="h-9 bg-card pl-9"
             />
           </div>
           <div className="flex-1 overflow-y-auto px-3 scrollbar-thin">
@@ -198,12 +200,13 @@ export function Sidebar({
                       className={cn('group flex items-center rounded-md text-sm hover:bg-accent', isOpen && 'bg-accent font-medium')}
                     >
                       <button
-                        className="min-w-0 flex-1 truncate rounded-md py-2 pl-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        className="flex min-w-0 flex-1 items-center gap-2.5 rounded-md py-2 pl-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         title={convo.title}
                         aria-current={isOpen}
                         onClick={() => choose(() => onOpenChat(convo.id))}
                       >
-                        {convo.title}
+                        {convo.doc_id !== null && <BookIcon documentId={convo.doc_id} className="h-4 w-3" />}
+                        <span className="truncate">{convo.title}</span>
                       </button>
                       <button
                         className="shrink-0 rounded-md p-2 text-muted-foreground hover:text-destructive focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-hover:opacity-100 md:opacity-0"
@@ -221,29 +224,37 @@ export function Sidebar({
           </div>
         </div>
 
-        <div className="space-y-1 border-t p-3">
-          <ThemeToggle showLabel={!isCollapsed} className={row} />
+        <div className={cn('flex shrink-0 items-center gap-1 border-t p-3', isCollapsed && 'flex-col')}>
+          {!isCollapsed && (
+            <>
+              <span aria-hidden className="ml-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary text-sm font-semibold uppercase text-primary-foreground">
+                {user.username[0]}
+              </span>
+              <span className="ml-1.5 min-w-0 flex-1 truncate text-sm font-medium" title={`Logged in as ${user.username}`}>
+                {user.username}
+              </span>
+            </>
+          )}
+          <ThemeToggle size="icon" className={footerButton} />
           <Button
             variant="ghost"
-            className={row}
+            size="icon"
+            className={footerButton}
             aria-label="Settings"
             title="Settings"
             onClick={() => choose(onSettingsClick)}
           >
-            <Settings size={18} className="shrink-0" />
-            <span className={label}>Settings</span>
+            <Settings size={18} />
           </Button>
           <Button
             variant="ghost"
-            className={row}
+            size="icon"
+            className={footerButton}
             aria-label={`Log out (${user.username})`}
-            title={`Logged in as ${user.username}`}
+            title="Log out"
             onClick={askToLogOut}
           >
-            <LogOut size={18} className="shrink-0" />
-            <span className={label}>
-              Log out <span className="font-normal text-muted-foreground">({user.username})</span>
-            </span>
+            <LogOut size={18} />
           </Button>
         </div>
       </aside>

@@ -9,15 +9,22 @@ import { SettingsDialog } from '@/components/settings/settings-dialog'
 export default function Home() {
   const [currentView, setCurrentView] = useState<'chat' | 'documents'>('chat')
   const [selectedDocument, setSelectedDocument] = useState<string | null>(null)
+  const [draft, setDraft] = useState('') // a question the next chat starts with
   const [isSettingsOpen, setIsSettingsOpen] = useState(false)
   const [activeChat, setActiveChat] = useState<number | null>(null) // null is a new, unsaved chat
   const [chatKey, setChatKey] = useState(0) // a new key gives the chat screen a fresh start
   const [chatsVersion, setChatsVersion] = useState(0) // a new number reloads the chat list
 
-  const openChat = (id: number | null) => {
+  const openChat = (id: number | null, question = '') => {
     setActiveChat(id)
+    setDraft(question)
     setChatKey((key) => key + 1)
     setCurrentView('chat')
+  }
+
+  const startChat = (docId: string, question?: string) => {
+    setSelectedDocument(docId)
+    openChat(null, question)
   }
 
   return (
@@ -39,19 +46,14 @@ export default function Home() {
             key={chatKey}
             conversationId={activeChat}
             selectedDocument={selectedDocument}
+            draft={draft}
+            onOtherDocument={startChat}
             onConversationCreated={setActiveChat}
             onQuestionSaved={() => setChatsVersion((version) => version + 1)}
             onNavigateToDocuments={() => setCurrentView('documents')}
           />
         ) : (
-          <DocumentsPanel
-            selectedDocument={selectedDocument}
-            onDocumentSelect={setSelectedDocument}
-            onStartChat={(docId) => {
-              setSelectedDocument(docId)
-              openChat(null)
-            }}
-          />
+          <DocumentsPanel onStartChat={startChat} />
         )}
       </main>
 

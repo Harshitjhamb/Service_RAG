@@ -50,7 +50,7 @@ interface SharedSettings {
 }
 
 function AllSettings({ onClose }: { onClose: () => void }) {
-  const [tab, setTab] = useState('trees')
+  const [tab, setTab] = useState('documents')
   const [settings, setSettings] = useState<SharedSettings | null>(null) // null until loaded
   const [error, setError] = useState('')
   const [isSaving, setIsSaving] = useState(false)
@@ -94,7 +94,7 @@ function AllSettings({ onClose }: { onClose: () => void }) {
   return (
     <Tabs value={tab} onValueChange={setTab} className="flex min-h-0 flex-col">
       <TabsList className="grid shrink-0 grid-cols-4">
-        <TabsTrigger value="trees">Trees</TabsTrigger>
+        <TabsTrigger value="documents">Documents</TabsTrigger>
         <TabsTrigger value="answers">Answers</TabsTrigger>
         <TabsTrigger value="model">Model</TabsTrigger>
         <TabsTrigger value="account">Account</TabsTrigger>
@@ -112,7 +112,7 @@ function AllSettings({ onClose }: { onClose: () => void }) {
         )}
         {settings && (
           <>
-            <TabsContent value="trees" className="mt-0">
+            <TabsContent value="documents" className="mt-0">
               <TreeFields value={settings.tree} onChange={(tree) => setSettings({ ...settings, tree })} />
             </TabsContent>
             <TabsContent value="answers" className="mt-0">
@@ -172,7 +172,7 @@ function TreeFields({ value, onChange }: FieldsProps<TreeSettings>) {
         step={1000}
       />
       <SliderRow
-        label="Levels in the tree"
+        label="Levels of sections"
         hint="How deep sections can sit inside each other."
         value={value.max_tree_depth}
         onChange={(max_tree_depth) => set({ max_tree_depth })}

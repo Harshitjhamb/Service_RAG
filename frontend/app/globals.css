@@ -4,48 +4,54 @@
 
 @layer base {
   :root {
-    --background: 0 0% 100%;
-    --foreground: 222 47% 11%;
+    --background: 96 16% 98%;
+    --foreground: 156 24% 11%;
+    --sidebar: 100 13% 94%;
     --card: 0 0% 100%;
-    --card-foreground: 222 47% 11%;
+    --card-foreground: 156 24% 11%;
     --popover: 0 0% 100%;
-    --popover-foreground: 222 47% 11%;
-    --primary: 221 83% 53%;
-    --primary-foreground: 0 0% 100%;
-    --secondary: 220 14% 96%;
-    --secondary-foreground: 222 47% 11%;
-    --muted: 220 14% 96%;
-    --muted-foreground: 220 9% 40%;
-    --accent: 220 14% 94%;
-    --accent-foreground: 222 47% 11%;
-    --destructive: 0 72% 46%;
+    --popover-foreground: 156 24% 11%;
+    --primary: 158 52% 22%;
+    --primary-foreground: 90 30% 97%;
+    --secondary: 105 12% 92%;
+    --secondary-foreground: 156 24% 11%;
+    --muted: 105 12% 94%;
+    --muted-foreground: 150 7% 36%;
+    --accent: 110 13% 89%;
+    --accent-foreground: 156 24% 11%;
+    --destructive: 4 70% 43%;
     --destructive-foreground: 0 0% 100%;
-    --border: 220 13% 90%;
-    --input: 220 13% 84%;
-    --ring: 221 83% 53%;
-    --radius: 0.625rem;
+    --border: 110 10% 86%;
+    --input: 115 8% 76%;
+    --ring: 158 52% 30%;
+    --highlight: 49 97% 58%; /* the marker over cited pages */
+    --highlight-edge: 41 85% 42%;
+    --radius: 0.5rem;
   }
 
   .dark {
-    --background: 222 18% 9%;
-    --foreground: 210 20% 93%;
-    --card: 222 16% 12%;
-    --card-foreground: 210 20% 93%;
-    --popover: 222 16% 13%;
-    --popover-foreground: 210 20% 93%;
-    --primary: 213 94% 68%;
-    --primary-foreground: 222 47% 11%;
-    --secondary: 220 13% 18%;
-    --secondary-foreground: 210 20% 93%;
-    --muted: 220 14% 15%;
-    --muted-foreground: 218 11% 67%;
-    --accent: 220 13% 19%;
-    --accent-foreground: 210 20% 93%;
-    --destructive: 0 91% 71%;
+    --background: 156 11% 9%;
+    --foreground: 90 14% 91%;
+    --sidebar: 158 13% 7%;
+    --card: 154 10% 12%;
+    --card-foreground: 90 14% 91%;
+    --popover: 154 10% 13%;
+    --popover-foreground: 90 14% 91%;
+    --primary: 150 38% 66%;
+    --primary-foreground: 158 45% 9%;
+    --secondary: 152 8% 17%;
+    --secondary-foreground: 90 14% 91%;
+    --muted: 153 9% 15%;
+    --muted-foreground: 120 6% 66%;
+    --accent: 152 9% 19%;
+    --accent-foreground: 90 14% 91%;
+    --destructive: 6 84% 72%;
     --destructive-foreground: 0 60% 10%;
-    --border: 220 12% 20%;
-    --input: 220 11% 28%;
-    --ring: 213 94% 68%;
+    --border: 152 8% 20%;
+    --input: 150 7% 30%;
+    --ring: 150 38% 66%;
+    --highlight: 47 88% 58%;
+    --highlight-edge: 45 90% 70%;
   }
 
   * {
@@ -56,68 +62,160 @@
     background-color: hsl(var(--background));
     color: hsl(var(--foreground));
   }
+
+  ::selection {
+    background-color: hsl(var(--highlight) / 0.45);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-delay: 0ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
 }
 
-/* Custom scrollbar */
+@layer components {
+  /* A document as a cloth-bound book. --cloth is its colour. */
+  .book {
+    position: relative;
+    aspect-ratio: 3 / 4;
+    perspective: 1600px;
+    container-type: inline-size;
+  }
+
+  .book-paper,
+  .book-leaf,
+  .book-front {
+    position: absolute;
+    border-radius: 3px 7px 7px 3px;
+    transform-origin: left center;
+  }
+
+  .book-paper,
+  .book-leaf {
+    inset: 4px 1px 4px 4px;
+    background: linear-gradient(90deg, rgb(0 0 0 / 0.18), transparent 22%), #f6f4ea;
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.25);
+  }
+
+  .book-front {
+    inset: 0;
+    color: #fff;
+    background:
+      linear-gradient(90deg, rgb(0 0 0 / 0.3) 0 2px, rgb(255 255 255 / 0.14) 5px, transparent 9px, rgb(0 0 0 / 0.28) 12px, rgb(255 255 255 / 0.12) 14px, transparent 20px),
+      var(--cloth);
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.2), 0 6px 14px -6px rgb(0 0 0 / 0.4);
+    transition: transform 0.45s cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+
+  .book-title {
+    font-size: clamp(0.75rem, 7.5cqw, 1.125rem);
+  }
+
+  @media (hover: hover) {
+    .book-item:hover .book-front {
+      transform: rotateY(-28deg);
+    }
+  }
+
+  .book-icon {
+    background: linear-gradient(90deg, rgb(0 0 0 / 0.3) 0 1px, rgb(255 255 255 / 0.25) 2px, transparent 4px), var(--cloth);
+  }
+
+  .dark .book-icon {
+    background-color: color-mix(in oklab, var(--cloth) 72%, white);
+  }
+
+  /* Being read: the cover stays open and a page keeps turning */
+  .book-busy .book-front,
+  .book-item:hover .book-busy .book-front {
+    transform: rotateY(-38deg);
+  }
+
+  .book-busy .book-leaf {
+    animation: turn-page 1.5s cubic-bezier(0.45, 0.05, 0.35, 1) infinite;
+  }
+
+  /* The edge of a book's pages, seen from the side */
+  .page-strip {
+    background:
+      repeating-linear-gradient(90deg, hsl(var(--input) / 0.75) 0 1px, transparent 1px 4px),
+      hsl(var(--card));
+    box-shadow: inset 0 0 0 1px hsl(var(--input));
+  }
+
+  .page-strip-sweep {
+    background: linear-gradient(90deg, transparent, hsl(var(--highlight) / 0.75), transparent);
+    animation: sweep 1.6s ease-in-out infinite alternate;
+  }
+
+  .page-strip-mark {
+    background: hsl(var(--highlight));
+    box-shadow: inset 0 0 0 1px hsl(var(--highlight-edge));
+    transition: opacity 0.2s;
+  }
+
+  .page-strip-mark-new {
+    transform-origin: left;
+    animation: mark 0.45s cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+  }
+
+  /* The dots between a title and its page in a table of contents */
+  .leader {
+    flex: 1 1 1rem;
+    min-width: 1rem;
+    align-self: baseline;
+    border-bottom: 1.5px dotted hsl(var(--input));
+  }
+
+  /* The end of an answer that is still being written */
+  .is-writing > :last-child:not(ul, ol)::after,
+  .is-writing > :is(ul, ol):last-child > :last-child::after {
+    content: '';
+    display: inline-block;
+    width: 0.5em;
+    height: 1em;
+    margin-left: 0.2em;
+    vertical-align: -0.15em;
+    background: hsl(var(--highlight));
+    animation: blink 1s steps(2, jump-none) infinite;
+  }
+
+  .rise {
+    animation: rise 0.35s cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+  }
+}
+
 @layer utilities {
   .scrollbar-thin {
     scrollbar-width: thin;
     scrollbar-color: hsl(var(--input)) transparent;
   }
-
-  .scrollbar-thin::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
-  }
-
-  .scrollbar-thin::-webkit-scrollbar-track {
-    background: transparent;
-  }
-
-  .scrollbar-thin::-webkit-scrollbar-thumb {
-    background-color: hsl(var(--input));
-    border-radius: 4px;
-  }
-
-  .scrollbar-thin::-webkit-scrollbar-thumb:hover {
-    background-color: hsl(var(--muted-foreground));
-  }
 }
 
-/* Animations */
-@layer utilities {
-  .animate-in {
-    animation-name: animateIn;
-    animation-duration: 350ms;
-    animation-fill-mode: both;
-  }
-
-  @keyframes animateIn {
-    from {
-      opacity: 0;
-      transform: translateY(0.75rem);
-    }
-    to {
-      opacity: 1;
-      transform: translateY(0);
-    }
-  }
+@keyframes turn-page {
+  0% { transform: rotateY(0); opacity: 1; }
+  80% { transform: rotateY(-36deg); opacity: 1; }
+  100% { transform: rotateY(-38deg); opacity: 0; }
 }
 
-/* Chat message animations */
-@layer components {
-  .message-fade-in {
-    animation: messageFadeIn 0.3s ease-out forwards;
-  }
+@keyframes sweep {
+  from { left: -30%; }
+  to { left: 100%; }
+}
 
-  @keyframes messageFadeIn {
-    from {
-      opacity: 0;
-      transform: translateY(10px);
-    }
-    to {
-      opacity: 1;
-      transform: translateY(0);
-    }
-  }
+@keyframes mark {
+  from { transform: scaleX(0); }
+}
+
+@keyframes blink {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes rise {
+  from { opacity: 0; transform: translateY(0.625rem); }
 }

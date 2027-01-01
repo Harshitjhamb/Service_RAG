@@ -12,7 +12,7 @@ A production-ready, reasoning-based Retrieval-Augmented Generation (RAG) system 
 - **Hybrid lookup** combining tree navigation with exact keyword search.
 - **User accounts** that keep everyone's documents and chats private.
 - **Saved chats** in the sidebar, which you can search, reopen and delete after logging in again.
-- **Sources** under every answer: the sections and pages it is based on.
+- **Sources** with every answer: the sections and pages it is based on, marked on a strip that stands for the whole document. Click one to see it in the table of contents.
 - **Light and dark mode**, remembered in your browser.
 
 ## Tech Stack
