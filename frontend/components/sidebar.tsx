@@ -90,7 +90,7 @@ export function Sidebar({
       {/* Header */}
       <div className="flex h-16 items-center justify-between border-b px-4">
         {!isCollapsed && (
-          <h2 className="text-lg font-semibold">Indexer</h2>
+          <h2 className="text-lg font-semibold">Service_RAG</h2>
         )}
         <Button
           variant="ghost"

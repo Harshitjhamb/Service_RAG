@@ -2,7 +2,7 @@ services:
   # Frontend - Beautiful UI with Next.js
   frontend:
     build: ./frontend
-    container_name: indexer-frontend
+    container_name: service_rag-frontend
     ports:
       - "3000:3000"
     volumes:
@@ -16,7 +16,7 @@ services:
     depends_on:
       - api-gateway
     networks:
-      - indexer-network
+      - service_rag-network
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3000"]
@@ -27,7 +27,7 @@ services:
   # API Gateway - Central routing and orchestration
   api-gateway:
     build: ./api-gateway
-    container_name: indexer-gateway
+    container_name: service_rag-gateway
     ports:
       - "8000:8000"
     volumes:
@@ -50,7 +50,7 @@ services:
       - cache-service
       - settings-service
     networks:
-      - indexer-network
+      - service_rag-network
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
@@ -61,7 +61,7 @@ services:
   # Document Service - PDF processing
   document-service:
     build: ./document-service
-    container_name: indexer-documents
+    container_name: service_rag-documents
     ports:
       - "8001:8001"
     volumes:
@@ -73,7 +73,7 @@ services:
       - MAX_FILE_SIZE_MB=100
       - SUPPORTED_FORMATS=pdf
     networks:
-      - indexer-network
+      - service_rag-network
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"]
@@ -84,7 +84,7 @@ services:
   # Tree Service - PageIndex tree generation
   tree-service:
     build: ./tree-service
-    container_name: indexer-trees
+    container_name: service_rag-trees
     ports:
       - "8002:8002"
     volumes:
@@ -95,7 +95,7 @@ services:
       - PORT=8002
       - SETTINGS_SERVICE_URL=http://settings-service:8007
     networks:
-      - indexer-network
+      - service_rag-network
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8002/health')"]
@@ -106,7 +106,7 @@ services:
   # Query Service - Reasoning engine
   query-service:
     build: ./query-service
-    container_name: indexer-query
+    container_name: service_rag-query
     ports:
       - "8003:8003"
     volumes:
@@ -117,7 +117,7 @@ services:
       - SETTINGS_SERVICE_URL=http://settings-service:8007
       - CACHE_SERVICE_URL=http://cache-service:8006
     networks:
-      - indexer-network
+      - service_rag-network
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8003/health')"]
@@ -128,7 +128,7 @@ services:
   # Chat Service - WebSocket streaming
   chat-service:
     build: ./chat-service
-    container_name: indexer-chat
+    container_name: service_rag-chat
     ports:
       - "8004:8004"
     volumes:
@@ -139,7 +139,7 @@ services:
       - SETTINGS_SERVICE_URL=http://settings-service:8007
       - QUERY_SERVICE_URL=http://query-service:8003
     networks:
-      - indexer-network
+      - service_rag-network
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8004/health')"]
@@ -150,7 +150,7 @@ services:
   # Storage Service - File and data management
   storage-service:
     build: ./storage-service
-    container_name: indexer-storage
+    container_name: service_rag-storage
     ports:
       - "8005:8005"
     volumes:
@@ -162,7 +162,7 @@ services:
       - PORT=8005
       - DATABASE_PATH=/app/data/storage.db
     networks:
-      - indexer-network
+      - service_rag-network
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8005/health')"]
@@ -173,7 +173,7 @@ services:
   # Cache Service - In-memory caching layer
   cache-service:
     build: ./cache-service
-    container_name: indexer-cache
+    container_name: service_rag-cache
     ports:
       - "8006:8006"
     volumes:
@@ -185,7 +185,7 @@ services:
       - CACHE_TTL_DEFAULT=3600
       - MAX_CACHE_SIZE_MB=512
     networks:
-      - indexer-network
+      - service_rag-network
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8006/health')"]
@@ -196,7 +196,7 @@ services:
   # Settings Service - Configuration and API key management
   settings-service:
     build: ./settings-service
-    container_name: indexer-settings
+    container_name: service_rag-settings
     ports:
       - "8007:8007"
     volumes:
@@ -208,7 +208,7 @@ services:
       - DATABASE_PATH=/app/data/settings.db
       - ENCRYPTION_KEY=${ENCRYPTION_KEY}
     networks:
-      - indexer-network
+      - service_rag-network
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8007/health')"]
@@ -217,7 +217,7 @@ services:
       retries: 3
 
 networks:
-  indexer-network:
+  service_rag-network:
     driver: bridge
     ipam:
       config:

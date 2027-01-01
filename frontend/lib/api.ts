@@ -1,5 +1,5 @@
 /**
- * API Client for Indexer Backend
+ * API Client for Service_RAG Backend
  * Communicates with API Gateway at port 8000
  */
 
