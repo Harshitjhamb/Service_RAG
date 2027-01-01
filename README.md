@@ -9,7 +9,7 @@ A production-ready, reasoning-based RAG (Retrieval-Augmented Generation) system 
 Need to remove as per my request 
 Zustand , Radix UI , Zod , TypeScript
 
-![Next.js](https://img.shields.io/badge/Next.js-14.0.0-black?logo=next.js)
+Next.js
 ![React](https://img.shields.io/badge/React-18.2.0-blue?logo=react)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.3.0-blue?logo=typescript)
 ![TailwindCSS](https://img.shields.io/badge/TailwindCSS-3.4.0-38B2AC?logo=tailwind-css)
