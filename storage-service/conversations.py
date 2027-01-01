@@ -18,9 +18,9 @@ async def create_conversation(conv: ConversationCreate):
     cursor = conn.cursor()
 
     cursor.execute('''
-        INSERT INTO conversations (id, title, doc_id)
-        VALUES (?, ?, ?)
-    ''', (conv_id, conv.title, conv.doc_id))
+        INSERT INTO conversations (id, owner_id, title, doc_id)
+        VALUES (?, ?, ?, ?)
+    ''', (conv_id, conv.owner_id, conv.title, conv.doc_id))
 
     conn.commit()
 
@@ -43,17 +43,17 @@ async def create_conversation(conv: ConversationCreate):
 
 
 @router.get("")
-async def list_conversations():
-    """List conversations that have messages, latest first"""
+async def list_conversations(owner_id: int):
+    """List one user's conversations that have messages, latest first"""
     conn = get_db_connection()
     cursor = conn.cursor()
 
     results = cursor.execute('''
         SELECT id, title, doc_id, created_at, updated_at
         FROM conversations
-        WHERE EXISTS (SELECT 1 FROM messages WHERE conversation_id = conversations.id)
+        WHERE owner_id = ? AND EXISTS (SELECT 1 FROM messages WHERE conversation_id = conversations.id)
         ORDER BY updated_at DESC, id DESC
-    ''').fetchall()
+    ''', (owner_id,)).fetchall()
 
     conn.close()
 
@@ -78,7 +78,7 @@ async def get_conversation(conv_id: str):
 
     # Get conversation
     conv = cursor.execute('''
-        SELECT id, title, doc_id, created_at, updated_at
+        SELECT id, title, doc_id, created_at, updated_at, owner_id
         FROM conversations
         WHERE id = ?
     ''', (conv_id,)).fetchone()
@@ -103,6 +103,7 @@ async def get_conversation(conv_id: str):
         "doc_id": conv[2],
         "created_at": conv[3],
         "updated_at": conv[4],
+        "owner_id": conv[5],
         "messages": [
             {
                 "id": msg[0],

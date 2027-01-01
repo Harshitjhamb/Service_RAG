@@ -56,8 +56,8 @@ async def health():
     }
 
 @app.post("/upload")
-async def upload_document(file: UploadFile = File(...)):
-    """Upload and process PDF document"""
+async def upload_document(owner_id: int, file: UploadFile = File(...)):
+    """Upload and process a user's PDF document"""
     if not file.filename.endswith('.pdf'):
         raise HTTPException(status_code=400, detail="Only PDF files are supported")
 
@@ -83,6 +83,7 @@ async def upload_document(file: UploadFile = File(...)):
             storage_response = await client.post(
                 "http://storage-service:8005/documents",
                 json={
+                    "owner_id": owner_id,
                     "filename": file.filename,
                     "file_path": file_path,
                     "size": len(content),

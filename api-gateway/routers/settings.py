@@ -2,11 +2,11 @@
 from fastapi import APIRouter, HTTPException, Depends
 from typing import Dict, Any
 import logging
-from dependencies import get_service_registry, ServiceRegistry
+from dependencies import admin_only, get_service_registry, ServiceRegistry
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/settings", tags=["settings"])
+router = APIRouter(prefix="/api/settings", tags=["settings"], dependencies=[Depends(admin_only)])
 
 
 @router.post("/verify-key")
@@ -154,7 +154,7 @@ async def update_ui_preferences(
 
 
 # Usage endpoint (different prefix)
-usage_router = APIRouter(prefix="/api/usage", tags=["usage"])
+usage_router = APIRouter(prefix="/api/usage", tags=["usage"], dependencies=[Depends(admin_only)])
 
 @usage_router.get("/current-month")
 async def get_usage(registry: ServiceRegistry = Depends(get_service_registry)):

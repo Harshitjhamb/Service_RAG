@@ -9,16 +9,24 @@ class Credentials(BaseModel):
     username: str
     password: str
 
-class Recovery(BaseModel):
-    code: str
-    password: str
+class SignUp(Credentials):
+    question: str
+    answer: str
+
+class ForgottenPassword(BaseModel):
+    username: str
+
+class PasswordReset(Credentials):
+    answer: str
 
 class PasswordChange(BaseModel):
     current_password: str
     new_password: str
 
-class PasswordConfirmation(BaseModel):
-    password: str
+class SecurityQuestion(BaseModel):
+    question: str
+    answer: str
+    password: str = ""  # not needed for the first question
 
 class TreeSettings(BaseModel):
     toc_check_page_num: int = Field(default=20, ge=5, le=50)

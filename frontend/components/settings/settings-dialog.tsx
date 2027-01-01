@@ -40,6 +40,7 @@ import {
 import toast from 'react-hot-toast'
 import { maskAPIKey } from '@/lib/utils'
 import { settingsApi } from '@/lib/api'
+import { useAuth } from '@/components/auth/auth-gate'
 import { AccountSettings } from './account-settings'
 
 interface SettingsDialogProps {
@@ -47,7 +48,27 @@ interface SettingsDialogProps {
   onOpenChange: (open: boolean) => void
 }
 
-export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
+export function SettingsDialog(props: SettingsDialogProps) {
+  const { user } = useAuth()
+  return user.is_admin ? <AllSettings {...props} /> : <OwnSettings {...props} />
+}
+
+/** Everyone else can change only their own account, because the other settings are shared */
+function OwnSettings({ open, onOpenChange }: SettingsDialogProps) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[90vh] w-[95vw] max-w-xl overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>Settings</DialogTitle>
+          <DialogDescription>Manage your account</DialogDescription>
+        </DialogHeader>
+        <AccountSettings />
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function AllSettings({ open, onOpenChange }: SettingsDialogProps) {
   // API Key State
   const [apiKey, setApiKey] = useState('')
   const [showKey, setShowKey] = useState(false)
@@ -242,7 +263,7 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
           </TabsList>
 
           {/* Account Tab */}
-          <TabsContent value="account" className="space-y-4">
+          <TabsContent value="account">
             <AccountSettings />
           </TabsContent>
 

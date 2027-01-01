@@ -1,8 +1,8 @@
 """
-The owner account and its login sessions.
+User accounts and their login sessions.
 
-There is one account. It is created on first use and sign-up is closed after that, because
-anyone with an account can read every document and spend the saved OpenAI key.
+Anyone who can open the app can sign up. The first account is the admin: only it may see or
+change the settings everyone shares, such as the OpenAI key.
 """
 import hashlib
 import hmac
@@ -14,11 +14,11 @@ from contextlib import closing
 from typing import Optional
 
 DATABASE = "data/settings.db"
+ADMIN_ID = 1
 SESSION_SECONDS = 7 * 24 * 3600
 MIN_PASSWORD, MAX_PASSWORD, MAX_USERNAME = 8, 128, 64
-MAX_FAILURES, LOCK_SECONDS = 5, 60
-CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTVWXYZ"  # no characters that look alike
-CODE_GROUPS, CODE_GROUP_LENGTH = 5, 4
+MIN_ANSWER, MAX_ANSWER, MAX_QUESTION = 2, 128, 200
+MAX_FAILURES = 5
 SCRYPT_N, SCRYPT_R, SCRYPT_P = 2 ** 15, 8, 3
 
 
@@ -33,206 +33,233 @@ class AuthError(Exception):
 
 def init_auth_tables() -> None:
     with closing(sqlite3.connect(DATABASE)) as conn, conn:
-        # The CHECK keeps it to one account, even if two sign-ups arrive together.
         conn.execute("""
-            CREATE TABLE IF NOT EXISTS account (
-                id INTEGER PRIMARY KEY CHECK (id = 1),
-                username TEXT NOT NULL,
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT NOT NULL UNIQUE COLLATE NOCASE,
                 password_hash TEXT NOT NULL,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                recovery_hash TEXT
+                security_question TEXT,
+                answer_hash TEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         """)
-        # Added later, so older databases do not have it yet
-        if "recovery_hash" not in [column[1] for column in conn.execute("PRAGMA table_info(account)")]:
-            conn.execute("ALTER TABLE account ADD COLUMN recovery_hash TEXT")
+        # Earlier versions had a single account. It becomes the admin and logs in again.
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'account'").fetchone():
+            conn.execute("""
+                INSERT INTO users (id, username, password_hash, created_at)
+                SELECT id, username, password_hash, created_at FROM account
+            """)
+            conn.execute("DROP TABLE account")
+            conn.execute("DROP TABLE IF EXISTS sessions")
         conn.execute("""
             CREATE TABLE IF NOT EXISTS sessions (
                 token_hash TEXT PRIMARY KEY,
+                user_id INTEGER NOT NULL REFERENCES users(id),
                 expires_at REAL NOT NULL
             )
         """)
 
 
 # ----------------------------------------------------------------------------
-# Passwords
+# Passwords and security answers
 # ----------------------------------------------------------------------------
 
-def hash_password(password: str) -> str:
+def hash_secret(secret: str) -> str:
     salt = secrets.token_bytes(16)
-    digest = _scrypt(password, salt, SCRYPT_N, SCRYPT_R, SCRYPT_P)
+    digest = _scrypt(secret, salt, SCRYPT_N, SCRYPT_R, SCRYPT_P)
     return f"scrypt${SCRYPT_N}${SCRYPT_R}${SCRYPT_P}${salt.hex()}${digest.hex()}"
 
 
-def password_matches(password: str, stored: str) -> bool:
+def secret_matches(secret: str, stored: str) -> bool:
     _, n, r, p, salt, digest = stored.split("$")
-    return hmac.compare_digest(_scrypt(password, bytes.fromhex(salt), int(n), int(r), int(p)), bytes.fromhex(digest))
+    return hmac.compare_digest(_scrypt(secret, bytes.fromhex(salt), int(n), int(r), int(p)), bytes.fromhex(digest))
 
 
-def _scrypt(password: str, salt: bytes, n: int, r: int, p: int) -> bytes:
-    return hashlib.scrypt(password.encode(), salt=salt, n=n, r=r, p=p, maxmem=256 * n * r, dklen=32)
+def _scrypt(secret: str, salt: bytes, n: int, r: int, p: int) -> bytes:
+    return hashlib.scrypt(secret.encode(), salt=salt, n=n, r=r, p=p, maxmem=256 * n * r, dklen=32)
 
 
-def check_new_password(password: str) -> None:
+def _check_new_password(password: str) -> None:
     if not MIN_PASSWORD <= len(password) <= MAX_PASSWORD:
         raise AuthError(400, f"Use a password of {MIN_PASSWORD} to {MAX_PASSWORD} characters.")
 
 
-class LoginThrottle:
-    """Pauses attempts after repeated failures, so passwords cannot be guessed quickly."""
+def _clean_answer(answer: str) -> str:
+    """Capital letters and extra spaces do not matter"""
+    return " ".join(answer.casefold().split())
 
-    def __init__(self):
+
+def _check_question(question: str, answer: str) -> None:
+    if not 1 <= len(question.strip()) <= MAX_QUESTION:
+        raise AuthError(400, "Choose a security question.")
+    if not MIN_ANSWER <= len(_clean_answer(answer)) <= MAX_ANSWER:
+        raise AuthError(400, f"Use an answer of {MIN_ANSWER} to {MAX_ANSWER} characters.")
+
+
+class Throttle:
+    """Pauses an account's attempts after repeated failures, so secrets cannot be guessed quickly."""
+
+    def __init__(self, pause_seconds: int):
+        self._pause_seconds = pause_seconds
         self._lock = threading.Lock()
-        self._failures = 0
-        self._locked_until = 0.0
+        self._failures: dict[int, int] = {}
+        self._paused_until: dict[int, float] = {}
 
-    def attempt(self) -> None:
+    def attempt(self, user_id: int) -> None:
         """Count the attempt before checking it, so parallel guesses are counted too."""
         with self._lock:
             now = time.monotonic()
-            if now < self._locked_until:
-                wait = int(self._locked_until - now) + 1
-                raise AuthError(429, f"Too many failed attempts. Try again in {wait} seconds.")
-            self._failures += 1
-            if self._failures >= MAX_FAILURES:
-                self._failures = 0
-                self._locked_until = now + LOCK_SECONDS
+            wait = self._paused_until.get(user_id, 0) - now
+            if wait > 0:
+                when = f"{int(wait / 60) + 1} minutes" if wait > 90 else f"{int(wait) + 1} seconds"
+                raise AuthError(429, f"Too many failed attempts. Try again in {when}.")
+            self._failures[user_id] = self._failures.get(user_id, 0) + 1
+            if self._failures[user_id] >= MAX_FAILURES:
+                self._failures[user_id] = 0
+                self._paused_until[user_id] = now + self._pause_seconds
 
-    def succeeded(self) -> None:
+    def succeeded(self, user_id: int) -> None:
         with self._lock:
-            self._failures = 0
-            self._locked_until = 0.0
+            self._failures.pop(user_id, None)
+            self._paused_until.pop(user_id, None)
 
 
-throttle = LoginThrottle()
-recovery_throttle = LoginThrottle()  # separate, so failed logins do not block "Forgot password?"
+password_throttle = Throttle(pause_seconds=60)
+answer_throttle = Throttle(pause_seconds=15 * 60)  # longer, because answers are easier to guess
 
 
 # ----------------------------------------------------------------------------
-# Account
+# Accounts
 # ----------------------------------------------------------------------------
 
-def account_name() -> Optional[str]:
+def has_accounts() -> bool:
     with closing(sqlite3.connect(DATABASE)) as conn:
-        row = conn.execute("SELECT username FROM account").fetchone()
-    return row[0] if row else None
+        return conn.execute("SELECT 1 FROM users").fetchone() is not None
 
 
-def create_account(username: str, password: str) -> str:
-    """Create the owner account and log in. Returns a session token."""
+def sign_up(username: str, password: str, question: str, answer: str) -> str:
+    """Create an account and log in. Returns a session token."""
     username = username.strip()
     if not 1 <= len(username) <= MAX_USERNAME:
         raise AuthError(400, f"Use a username of 1 to {MAX_USERNAME} characters.")
-    check_new_password(password)
+    _check_new_password(password)
+    _check_question(question, answer)
     try:
         with closing(sqlite3.connect(DATABASE)) as conn, conn:
-            conn.execute("INSERT INTO account (id, username, password_hash) VALUES (1, ?, ?)",
-                         (username, hash_password(password)))
+            user_id = conn.execute(
+                "INSERT INTO users (username, password_hash, security_question, answer_hash) VALUES (?, ?, ?, ?)",
+                (username, hash_secret(password), question.strip(), hash_secret(_clean_answer(answer)))).lastrowid
     except sqlite3.IntegrityError:
-        raise AuthError(409, "An account already exists. Log in instead.")
-    return _start_session()
+        raise AuthError(409, "That username is taken.")
+    return _start_session(user_id)
 
 
 def login(username: str, password: str) -> str:
     """Returns a session token."""
-    throttle.attempt()
-    if not _credentials_match(username, password):
+    user = _find_user(username)
+    if user is None or not _password_is_right(user, password):
         raise AuthError(401, "Wrong username or password.")
-    throttle.succeeded()
-    return _start_session()
-
-
-def _credentials_match(username: str, password: str) -> bool:
-    with closing(sqlite3.connect(DATABASE)) as conn:
-        row = conn.execute("SELECT username, password_hash FROM account").fetchone()
-    # Check both every time, so the response does not reveal which one was wrong.
-    name_ok = bool(row) and hmac.compare_digest(username.strip().lower().encode(), row[0].lower().encode())
-    password_ok = bool(row) and len(password) <= MAX_PASSWORD and password_matches(password, row[1])
-    return name_ok and password_ok
-
-
-def reset_password(password: str) -> None:
-    """Set a new password and log out everywhere. The next login gets a new recovery code."""
-    check_new_password(password)
-    with closing(sqlite3.connect(DATABASE)) as conn, conn:
-        if not conn.execute("UPDATE account SET password_hash = ?, recovery_hash = NULL",
-                            (hash_password(password),)).rowcount:
-            raise AuthError(404, "There is no account yet. Open the app to create one.")
-        conn.execute("DELETE FROM sessions")
+    return _start_session(user["id"])
 
 
 def change_password(token: str, current: str, new: str) -> None:
-    """Set a new password and log out every other session."""
-    _confirm_password(token, current)
-    check_new_password(new)
-    with closing(sqlite3.connect(DATABASE)) as conn, conn:
-        conn.execute("UPDATE account SET password_hash = ?", (hash_password(new),))
-        conn.execute("DELETE FROM sessions WHERE token_hash != ?", (_token_hash(token),))
-
-
-def _confirm_password(token: str, password: str) -> None:
-    """Ask for the password again, so an unlocked computer is not enough to take over the account."""
-    username = session_user(token)
-    if username is None:
-        raise AuthError(401, "Please log in.")
-    throttle.attempt()
-    if not _credentials_match(username, password):
+    """Set a new password and log out this user's other sessions."""
+    user = _require_user(token)
+    if not _password_is_right(user, current):
         raise AuthError(403, "The current password is wrong.")
-    throttle.succeeded()
+    _check_new_password(new)
+    with closing(sqlite3.connect(DATABASE)) as conn, conn:
+        conn.execute("UPDATE users SET password_hash = ? WHERE id = ?", (hash_secret(new), user["id"]))
+        conn.execute("DELETE FROM sessions WHERE user_id = ? AND token_hash != ?", (user["id"], _token_hash(token)))
+
+
+def set_security_question(token: str, question: str, answer: str, password: str) -> None:
+    """Replacing a question needs the password, so an unlocked computer is not enough to take over the account."""
+    user = _require_user(token)
+    if user["security_question"] and not _password_is_right(user, password):
+        raise AuthError(403, "The current password is wrong.")
+    _check_question(question, answer)
+    with closing(sqlite3.connect(DATABASE)) as conn, conn:
+        conn.execute("UPDATE users SET security_question = ?, answer_hash = ? WHERE id = ?",
+                     (question.strip(), hash_secret(_clean_answer(answer)), user["id"]))
+
+
+def _password_is_right(user: sqlite3.Row, password: str) -> bool:
+    password_throttle.attempt(user["id"])
+    if len(password) > MAX_PASSWORD or not secret_matches(password, user["password_hash"]):
+        return False
+    password_throttle.succeeded(user["id"])
+    return True
+
+
+def _find_user(username: str) -> Optional[sqlite3.Row]:
+    with closing(sqlite3.connect(DATABASE)) as conn:
+        conn.row_factory = sqlite3.Row
+        return conn.execute("SELECT * FROM users WHERE username = ?", (username.strip(),)).fetchone()
 
 
 # ----------------------------------------------------------------------------
-# Recovery code: sets a new password when the old one is forgotten
+# Forgotten password
 # ----------------------------------------------------------------------------
 
-def recover(code: str, password: str) -> str:
-    """Use the recovery code to set a new password. Logs out everywhere and returns a session token."""
-    check_new_password(password)
-    recovery_throttle.attempt()
+def security_question(username: str) -> str:
+    return _user_with_question(username)["security_question"]
+
+
+def reset_forgotten_password(username: str, answer: str, password: str) -> str:
+    """Answer the security question to set a new password. Logs out everywhere and returns a session token."""
+    user = _user_with_question(username)
+    _check_new_password(password)
+    answer_throttle.attempt(user["id"])
+    if len(answer) > MAX_ANSWER or not secret_matches(_clean_answer(answer), user["answer_hash"]):
+        raise AuthError(400, "That answer is not right.")
+    _replace_password(user["id"], password)
+    answer_throttle.succeeded(user["id"])
+    password_throttle.succeeded(user["id"])
+    return _start_session(user["id"])
+
+
+def reset_password_as_host(username: str, password: str) -> None:
+    """For whoever runs the server. Also clears the security question, so the user chooses a new one."""
+    _check_new_password(password)
+    user = _find_user(username)
+    if user is None:
+        raise AuthError(404, "There is no account with that username.")
+    _replace_password(user["id"], password)
     with closing(sqlite3.connect(DATABASE)) as conn, conn:
-        # Checking and clearing the code in one step means it works only once.
-        if not conn.execute("UPDATE account SET password_hash = ?, recovery_hash = NULL WHERE recovery_hash = ?",
-                            (hash_password(password), _code_hash(code))).rowcount:
-            raise AuthError(400, "That recovery code is not right.")
-        conn.execute("DELETE FROM sessions")
-    recovery_throttle.succeeded()
-    throttle.succeeded()
-    return _start_session()
+        conn.execute("UPDATE users SET security_question = NULL, answer_hash = NULL WHERE id = ?", (user["id"],))
 
 
-def missing_recovery_code() -> Optional[str]:
-    """Create the recovery code if the account has none. Only its hash is kept, so it is shown once."""
-    groups = ["".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_GROUP_LENGTH)) for _ in range(CODE_GROUPS)]
-    code = "-".join(groups)
+def _user_with_question(username: str) -> sqlite3.Row:
+    user = _find_user(username)
+    if user is None:
+        raise AuthError(404, "There is no account with that username.")
+    if not user["security_question"]:
+        raise AuthError(409, "This account has no security question yet. Log in to choose one.")
+    return user
+
+
+def _replace_password(user_id: int, password: str) -> None:
     with closing(sqlite3.connect(DATABASE)) as conn, conn:
-        created = conn.execute("UPDATE account SET recovery_hash = ? WHERE recovery_hash IS NULL",
-                               (_code_hash(code),)).rowcount
-    return code if created else None
-
-
-def replace_recovery_code(token: str, password: str) -> Optional[str]:
-    _confirm_password(token, password)
-    with closing(sqlite3.connect(DATABASE)) as conn, conn:
-        conn.execute("UPDATE account SET recovery_hash = NULL")
-    return missing_recovery_code()
-
-
-def _code_hash(code: str) -> str:
-    """The code is long and random, so a plain hash is enough. Spaces, dashes and case do not matter."""
-    return _token_hash("".join(character for character in code.upper() if character.isalnum()))
+        conn.execute("UPDATE users SET password_hash = ? WHERE id = ?", (hash_secret(password), user_id))
+        conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
 
 
 # ----------------------------------------------------------------------------
 # Sessions
 # ----------------------------------------------------------------------------
 
-
-def session_user(token: str) -> Optional[str]:
-    """The username for a valid session, otherwise None."""
-    with closing(sqlite3.connect(DATABASE)) as conn:
-        row = conn.execute("SELECT username FROM account, sessions WHERE token_hash = ? AND expires_at > ?",
-                           (_token_hash(token), time.time())).fetchone()
-    return row[0] if row else None
+def session_user(token: str) -> Optional[dict]:
+    """The user of a valid session, otherwise None."""
+    user = _session_row(token)
+    if user is None:
+        return None
+    return {
+        "id": user["id"],
+        "username": user["username"],
+        "is_admin": user["id"] == ADMIN_ID,
+        "has_security_question": bool(user["security_question"]),
+    }
 
 
 def logout(token: str) -> None:
@@ -240,12 +267,29 @@ def logout(token: str) -> None:
         conn.execute("DELETE FROM sessions WHERE token_hash = ?", (_token_hash(token),))
 
 
-def _start_session() -> str:
+def _session_row(token: str) -> Optional[sqlite3.Row]:
+    with closing(sqlite3.connect(DATABASE)) as conn:
+        conn.row_factory = sqlite3.Row
+        return conn.execute("""
+            SELECT users.* FROM users JOIN sessions ON sessions.user_id = users.id
+            WHERE token_hash = ? AND expires_at > ?
+        """, (_token_hash(token), time.time())).fetchone()
+
+
+def _require_user(token: str) -> sqlite3.Row:
+    user = _session_row(token)
+    if user is None:
+        raise AuthError(401, "Please log in.")
+    return user
+
+
+def _start_session(user_id: int) -> str:
     token = secrets.token_urlsafe(32)
     now = time.time()
     with closing(sqlite3.connect(DATABASE)) as conn, conn:
         conn.execute("DELETE FROM sessions WHERE expires_at <= ?", (now,))
-        conn.execute("INSERT INTO sessions VALUES (?, ?)", (_token_hash(token), now + SESSION_SECONDS))
+        conn.execute("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)",
+                     (_token_hash(token), user_id, now + SESSION_SECONDS))
     return token
 
 

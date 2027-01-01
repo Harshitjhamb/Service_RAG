@@ -1,7 +1,7 @@
-"""Login endpoints, called by the gateway and the chat service"""
+"""Account endpoints, called by the gateway and the chat service"""
 from fastapi import APIRouter, Header, HTTPException
 import auth
-from models import Credentials, PasswordChange, PasswordConfirmation, Recovery
+from models import Credentials, ForgottenPassword, PasswordChange, PasswordReset, SecurityQuestion, SignUp
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -20,55 +20,54 @@ def _run(action, *args):
 
 
 def _start(action, *args) -> dict:
-    """Start a session. Includes a recovery code when the account has none yet."""
-    return {
-        "token": _run(action, *args),
-        "username": auth.account_name(),
-        "max_age": auth.SESSION_SECONDS,
-        "recovery_code": auth.missing_recovery_code(),
-    }
+    token = _run(action, *args)
+    return {"token": token, "max_age": auth.SESSION_SECONDS, "user": auth.session_user(token)}
 
 
 @router.get("/status")
 def status():
-    return {"setup_needed": auth.account_name() is None}
+    return {"has_accounts": auth.has_accounts()}
 
 
-@router.post("/setup")
-def setup(credentials: Credentials):
-    """Create the owner account. Works once."""
-    return _start(auth.create_account, credentials.username, credentials.password)
+@router.post("/signup")
+def sign_up(form: SignUp):
+    return _start(auth.sign_up, form.username, form.password, form.question, form.answer)
 
 
 @router.post("/login")
-def login(credentials: Credentials):
-    return _start(auth.login, credentials.username, credentials.password)
+def login(form: Credentials):
+    return _start(auth.login, form.username, form.password)
 
 
-@router.post("/recover")
-def recover(recovery: Recovery):
-    """Set a new password with the recovery code"""
-    return _start(auth.recover, recovery.code, recovery.password)
+@router.post("/forgot-password")
+def forgot_password(form: ForgottenPassword):
+    """The security question to answer"""
+    return {"question": _run(auth.security_question, form.username)}
+
+
+@router.post("/reset-password")
+def reset_password(form: PasswordReset):
+    return _start(auth.reset_forgotten_password, form.username, form.answer, form.password)
 
 
 @router.post("/change-password")
-def change_password(change: PasswordChange, authorization: str = Header("")):
-    _run(auth.change_password, _token(authorization), change.current_password, change.new_password)
+def change_password(form: PasswordChange, authorization: str = Header("")):
+    _run(auth.change_password, _token(authorization), form.current_password, form.new_password)
     return {"success": True}
 
 
-@router.post("/recovery-code")
-def replace_recovery_code(confirmation: PasswordConfirmation, authorization: str = Header("")):
-    """Create a new recovery code. The old one stops working."""
-    return {"recovery_code": _run(auth.replace_recovery_code, _token(authorization), confirmation.password)}
+@router.post("/security-question")
+def set_security_question(form: SecurityQuestion, authorization: str = Header("")):
+    _run(auth.set_security_question, _token(authorization), form.question, form.answer, form.password)
+    return {"success": True}
 
 
 @router.get("/session")
 def session(authorization: str = Header("")):
-    username = auth.session_user(_token(authorization))
-    if username is None:
+    user = auth.session_user(_token(authorization))
+    if user is None:
         raise HTTPException(status_code=401, detail="Please log in.")
-    return {"username": username}
+    return user
 
 
 @router.post("/logout")

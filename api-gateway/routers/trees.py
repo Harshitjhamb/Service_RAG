@@ -1,14 +1,14 @@
 """Tree generation and management endpoints"""
 from fastapi import APIRouter, HTTPException, Depends
 import logging
-from dependencies import get_service_registry, ServiceRegistry
+from dependencies import get_service_registry, logged_in_user, owned_document, ServiceRegistry, User
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/trees", tags=["trees"])
 
 
-@router.post("/generate/{doc_id}")
+@router.post("/generate/{doc_id}", dependencies=[Depends(owned_document)])
 async def generate_tree(doc_id: int, registry: ServiceRegistry = Depends(get_service_registry)):
     """Generate PageIndex tree for document"""
     try:
@@ -21,17 +21,22 @@ async def generate_tree(doc_id: int, registry: ServiceRegistry = Depends(get_ser
 
 
 @router.get("/{tree_id}")
-async def get_tree(tree_id: int, registry: ServiceRegistry = Depends(get_service_registry)):
+async def get_tree(
+    tree_id: int,
+    user: User = Depends(logged_in_user),
+    registry: ServiceRegistry = Depends(get_service_registry)
+):
     """Get tree by ID"""
     try:
         client = registry.get("storage")
-        response = await client.get(f"/trees/{tree_id}")
-        return response.json()
+        tree = (await client.get(f"/trees/{tree_id}")).json()
+        await owned_document(tree["doc_id"], user, registry)
+        return tree
     except Exception as e:
         raise HTTPException(status_code=404, detail="Tree not found")
 
 
-@router.get("/document/{doc_id}")
+@router.get("/document/{doc_id}", dependencies=[Depends(owned_document)])
 async def get_tree_by_document(doc_id: int, registry: ServiceRegistry = Depends(get_service_registry)):
     """Get tree for document"""
     try:

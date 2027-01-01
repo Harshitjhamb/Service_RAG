@@ -3,7 +3,7 @@ import logging
 import httpx
 import asyncio
 from config import QUERY_SERVICE, STORAGE_SERVICE
-from session import is_logged_in
+from session import current_user, owner_of
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +38,8 @@ async def handle_query(sio, sid, data):
     try:
         # A connection can outlive its login
         session = await sio.get_session(sid)
-        if not await is_logged_in(session.get("token", "")):
+        user = await current_user(session.get("token", ""))
+        if user is None:
             await sio.emit('auth:expired', {}, to=sid)
             await sio.disconnect(sid)
             return
@@ -56,15 +57,23 @@ async def handle_query(sio, sid, data):
             }, to=sid)
             return
 
-        conversation_id = data.get("conversation_id")
-        if not conversation_id:
+        if not data.get("conversation_id"):
             await sio.emit('error', {
                 'message': 'Conversation ID is required'
             }, to=sid)
             return
 
+        document_id, conversation_id = int(data["document_id"]), int(data["conversation_id"])
+        for kind, item_id in (("documents", document_id), ("conversations", conversation_id)):
+            if await owner_of(kind, item_id) != user["id"]:
+                await sio.emit('query:error', {
+                    'message': f'This {kind[:-1]} was not found.',
+                    'conversation_id': conversation_id
+                }, to=sid)
+                return
+
         await save_message(
-            conversation_id, role="user", content=data["question"], doc_id=data["document_id"]
+            conversation_id, role="user", content=data["question"], doc_id=document_id
         )
 
         # Emit query started
@@ -79,7 +88,7 @@ async def handle_query(sio, sid, data):
                 f"{QUERY_SERVICE}/query",
                 json={
                     "question": data["question"],
-                    "document_id": data["document_id"],
+                    "document_id": document_id,
                     "use_cache": data.get("use_cache", True),
                     "include_citations": data.get("include_citations", True)
                 }

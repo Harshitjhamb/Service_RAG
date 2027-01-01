@@ -1,9 +1,9 @@
 """Run from api-gateway/:  python -m unittest discover -s tests
 
-Uses the real settings service from this repository, so the two services cannot drift apart.
+Uses the real settings and storage services from this repository, so the services cannot drift apart.
 """
 
-import importlib.util
+import importlib
 import os
 import re
 import sys
@@ -16,14 +16,13 @@ import h11
 import httpx
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SETTINGS = os.path.join(HERE, "..", "..", "settings-service")
 sys.path.insert(0, os.path.join(HERE, ".."))
 
 import dependencies  # noqa: E402
 import main  # noqa: E402
 from routers import auth as auth_routes  # noqa: E402
 
-OWNER = {"username": "asha", "password": "correct horse"}
+PASSWORD = "correct horse"
 SITE = {"Origin": "http://localhost:3000"}
 
 
@@ -35,27 +34,50 @@ class StrictTransport(httpx.ASGITransport):
         return await super().handle_async_request(request)
 
 
-def load_settings_service():
-    sys.path.append(SETTINGS)
-    spec = importlib.util.spec_from_file_location("settings_main", os.path.join(SETTINGS, "main.py"))
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+def load_service(folder, *names):
+    """Import another service's modules. Both services have a main.py, a models.py and so on."""
+    path = os.path.join(HERE, "..", "..", folder)
+    hidden = {name: sys.modules.pop(name) for name in list(sys.modules)
+              if name.split(".")[0] in ("main", "models", "database", "routes", "middleware")}
+    sys.path.insert(0, path)
+    try:
+        return [importlib.import_module(name) for name in names]
+    finally:
+        sys.path.remove(path)
+        for name in list(sys.modules):
+            if name.split(".")[0] in ("main", "models", "database", "routes", "middleware"):
+                del sys.modules[name]
+        sys.modules.update(hidden)
 
 
-class GatewayAuthTests(unittest.TestCase):
+SETTINGS, ACCOUNTS = load_service("settings-service", "main", "auth")
+STORAGE, DATABASE = load_service("storage-service", "main", "database")
+
+
+class GatewayTests(unittest.TestCase):
     def setUp(self):
         folder, start = tempfile.TemporaryDirectory(), os.getcwd()
         self.addCleanup(folder.cleanup)
         self.addCleanup(os.chdir, start)
-        os.chdir(folder.name)  # the settings service keeps its files in ./data
+        os.chdir(folder.name)  # the services keep their files in ./data
         os.mkdir("data")
-        settings = load_settings_service()
-        import auth
-        auth.init_auth_tables()
-        auth.throttle, auth.recovery_throttle = auth.LoginThrottle(), auth.LoginThrottle()
-        self.use_settings(StrictTransport(app=settings.app))
-        self.browser = TestClient(main.app, headers=SITE)
+        ACCOUNTS.init_auth_tables()
+        DATABASE.init_storage()
+        ACCOUNTS.password_throttle, ACCOUNTS.answer_throttle = ACCOUNTS.Throttle(60), ACCOUNTS.Throttle(900)
+        self.use_settings(StrictTransport(app=SETTINGS.app))
+
+        self.forwarded = []
+        main.service_registry.services.clear()
+        for name in ("storage", "documents", "trees", "queries", "chat", "cache", "settings"):
+            client = main.service_registry.register(name, f"http://{name}")
+            transport = StrictTransport(app=STORAGE.app) if name == "storage" else httpx.MockTransport(self.other_service)
+            client.async_client = httpx.AsyncClient(transport=transport, base_url=f"http://{name}")
+
+        self.asha, self.ben = self.browser(), self.browser()
+
+    def other_service(self, request):
+        self.forwarded.append((request.url.host, request.url.path, dict(request.url.params)))
+        return httpx.Response(200, json={})
 
     def use_settings(self, transport):
         client = httpx.AsyncClient(transport=transport, base_url="http://settings-service:8007")
@@ -64,104 +86,185 @@ class GatewayAuthTests(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
+    def browser(self):
+        return TestClient(main.app, headers=SITE)
+
+    def sign_up(self, browser, username):
+        form = {"username": username, "password": PASSWORD, "question": "First pet?", "answer": "Rex"}
+        return browser.post("/api/auth/signup", json=form)
+
+    def log_in(self, browser, username, password=PASSWORD):
+        return browser.post("/api/auth/login", json={"username": username, "password": password})
+
+    def storage(self, path, **body):
+        return TestClient(STORAGE.app).post(path, json=body).json()["id"]
+
+    def routes(self):
+        for route in main.app.routes:
+            for method in route.methods - {"HEAD", "OPTIONS"}:
+                yield method, route.path
+
+    # ---- logging in
+
     def test_every_route_needs_a_login(self):
         checked = 0
-        for route in main.app.routes:
-            path = re.sub(r"\{[^}]+\}", "1", route.path)
+        for method, path in self.routes():
             if path in ("/", "/health") or path.startswith("/api/auth/"):
                 continue
-            for method in route.methods - {"HEAD", "OPTIONS"}:
-                reply = self.browser.request(method, path, json={})
-                self.assertEqual(reply.status_code, 401, f"{method} {path}")
-                checked += 1
+            reply = self.asha.request(method, re.sub(r"\{[^}]+\}", "1", path), json={})
+            self.assertEqual(reply.status_code, 401, f"{method} {path}")
+            checked += 1
         self.assertGreater(checked, 20)
+        self.assertEqual(self.forwarded, [])
 
     def test_sign_up_login_and_logout(self):
-        self.assertEqual(self.browser.get("/api/auth/status").json(), {"setup_needed": True, "username": None})
-        created = self.browser.post("/api/auth/setup", json=OWNER)
-        self.assertEqual(set(created.json()), {"username", "recovery_code"})  # the token is only in the cookie
+        self.assertEqual(self.asha.get("/api/auth/status").json(), {"has_accounts": False, "user": None})
+        created = self.sign_up(self.asha, "asha")
+        asha = {"id": 1, "username": "asha", "is_admin": True, "has_security_question": True}
+        self.assertEqual(created.json(), asha)  # the token is only in the cookie
         cookie = created.headers["set-cookie"].lower()
         self.assertIn("httponly", cookie)
         self.assertIn("samesite=strict", cookie)
-        self.assertEqual(self.browser.get("/api/auth/status").json(), {"setup_needed": False, "username": "asha"})
-        self.assertEqual(self.browser.get("/api/chat/info").status_code, 200)
+        self.assertEqual(self.asha.get("/api/auth/status").json(), {"has_accounts": True, "user": asha})
+        self.assertEqual(self.asha.get("/api/chat/info").status_code, 200)
 
-        stolen = dict(self.browser.cookies)
-        self.assertEqual(self.browser.post("/api/auth/logout").status_code, 200)
-        self.assertEqual(self.browser.get("/api/chat/info").status_code, 401)
+        stolen = dict(self.asha.cookies)
+        self.assertEqual(self.asha.post("/api/auth/logout").status_code, 200)
+        self.assertEqual(self.asha.get("/api/chat/info").status_code, 401)
         self.assertEqual(TestClient(main.app, cookies=stolen).get("/api/chat/info").status_code, 401)
 
-        self.assertEqual(self.browser.post("/api/auth/login", json=OWNER).status_code, 200)
-        self.assertEqual(self.browser.get("/api/chat/info").status_code, 200)
+        self.assertEqual(self.log_in(self.asha, "asha").status_code, 200)
+        self.assertEqual(self.asha.get("/api/chat/info").status_code, 200)
 
     def test_refusals_keep_their_message(self):
-        self.browser.post("/api/auth/setup", json=OWNER)
-        other = TestClient(main.app, headers=SITE)
-        second = other.post("/api/auth/setup", json={"username": "intruder", "password": "long enough"})
-        self.assertEqual(second.status_code, 409)
-        wrong = other.post("/api/auth/login", json={**OWNER, "password": "wrong"})
+        self.sign_up(self.asha, "asha")
+        taken = self.sign_up(self.ben, "ASHA")
+        self.assertEqual((taken.status_code, taken.json()["detail"]), (409, "That username is taken."))
+        wrong = self.log_in(self.ben, "asha", "wrong")
         self.assertEqual((wrong.status_code, wrong.json()["detail"]), (401, "Wrong username or password."))
         self.assertNotIn("set-cookie", wrong.headers)
         for _ in range(4):
-            other.post("/api/auth/login", json={**OWNER, "password": "wrong"})
-        self.assertEqual(other.post("/api/auth/login", json=OWNER).status_code, 429)
+            self.log_in(self.ben, "asha", "wrong")
+        self.assertEqual(self.log_in(self.ben, "asha").status_code, 429)
 
     def test_forgotten_password(self):
-        code = self.browser.post("/api/auth/setup", json=OWNER).json()["recovery_code"]
-        other = TestClient(main.app, headers=SITE)
-        wrong = other.post("/api/auth/recover", json={"code": "WRONG", "password": "a new password"})
-        self.assertEqual((wrong.status_code, wrong.json()["detail"]), (400, "That recovery code is not right."))
+        self.sign_up(self.asha, "asha")
+        other = self.browser()
+        reply = other.post("/api/auth/forgot-password", json={"username": "asha"})
+        self.assertEqual(reply.json(), {"question": "First pet?"})
+        form = {"username": "asha", "answer": "Tom", "password": "a new password"}
+        wrong = other.post("/api/auth/reset-password", json=form)
+        self.assertEqual((wrong.status_code, wrong.json()["detail"]), (400, "That answer is not right."))
         self.assertNotIn("set-cookie", wrong.headers)
-        reply = other.post("/api/auth/recover", json={"code": code, "password": "a new password"})
+        reply = other.post("/api/auth/reset-password", json={**form, "answer": "rex"})
         self.assertEqual((reply.status_code, reply.json()["username"]), (200, "asha"))
-        self.assertNotIn(reply.json()["recovery_code"], (None, code))
         self.assertEqual(other.get("/api/chat/info").status_code, 200)
-        self.assertEqual(self.browser.get("/api/chat/info").status_code, 401)  # logged out everywhere else
-        again = other.post("/api/auth/login", json={**OWNER, "password": "a new password"})
-        self.assertEqual((again.status_code, again.json()["recovery_code"]), (200, None))
+        self.assertEqual(self.asha.get("/api/chat/info").status_code, 401)  # logged out everywhere else
 
     def test_account_changes_need_a_login_and_the_password(self):
-        change = {"current_password": OWNER["password"], "new_password": "a new password"}
-        confirm = {"password": OWNER["password"]}
-        old_code = self.browser.post("/api/auth/setup", json=OWNER).json()["recovery_code"]
-        stranger = TestClient(main.app, headers=SITE)
-        for path, body in (("change-password", change), ("recovery-code", confirm)):
-            self.assertEqual(stranger.post(f"/api/auth/{path}", json=body).status_code, 401)
-        wrong = self.browser.post("/api/auth/change-password", json={**change, "current_password": "wrong"})
-        self.assertEqual((wrong.status_code, wrong.json()["detail"]), (403, "The current password is wrong."))
-        self.assertEqual(self.browser.post("/api/auth/recovery-code", json={"password": "wrong"}).status_code, 403)
-
-        new_code = self.browser.post("/api/auth/recovery-code", json=confirm).json()["recovery_code"]
-        self.assertNotIn(new_code, (None, old_code))
-        self.assertEqual(self.browser.post("/api/auth/change-password", json=change).status_code, 200)
-        self.assertEqual(self.browser.get("/api/chat/info").status_code, 200)  # still logged in here
-        self.assertEqual(stranger.post("/api/auth/login", json=OWNER).status_code, 401)
+        self.sign_up(self.asha, "asha")
+        change = {"current_password": PASSWORD, "new_password": "a new password"}
+        question = {"question": "City?", "answer": "Pune", "password": PASSWORD}
+        for path, form, password in (("security-question", question, "password"),
+                                     ("change-password", change, "current_password")):
+            self.assertEqual(self.ben.post(f"/api/auth/{path}", json=form).status_code, 401)
+            wrong = self.asha.post(f"/api/auth/{path}", json={**form, password: "wrong"})
+            self.assertEqual((wrong.status_code, wrong.json()["detail"]), (403, "The current password is wrong."))
+            self.assertEqual(self.asha.post(f"/api/auth/{path}", json=form).status_code, 200)
+        self.assertEqual(self.asha.get("/api/chat/info").status_code, 200)  # still logged in here
+        self.assertEqual(self.log_in(self.ben, "asha").status_code, 401)
 
     def test_made_up_cookies_are_refused(self):
         forged = TestClient(main.app, cookies={dependencies.SESSION_COOKIE: "made-up"})
         self.assertEqual(forged.get("/api/documents").status_code, 401)
 
     def test_other_websites_cannot_act_for_the_user(self):
-        self.browser.post("/api/auth/setup", json=OWNER)
-        reply = self.browser.post("/api/cache/clear", headers={"Origin": "https://evil.example"})
+        self.sign_up(self.asha, "asha")
+        reply = self.asha.post("/api/cache/clear", headers={"Origin": "https://evil.example"})
         self.assertEqual(reply.status_code, 403)
-        reply = self.browser.get("/api/chat/info", headers={"Origin": "https://evil.example"})
+        reply = self.asha.get("/api/chat/info", headers={"Origin": "https://evil.example"})
         self.assertNotIn("access-control-allow-origin", reply.headers)
 
     def test_refusals_are_readable_by_the_frontend(self):
-        reply = self.browser.get("/api/documents")
+        reply = self.asha.get("/api/documents")
         self.assertEqual(reply.headers["access-control-allow-origin"], SITE["Origin"])
 
     def test_nobody_gets_in_while_the_settings_service_is_down(self):
-        self.browser.post("/api/auth/setup", json=OWNER)
+        self.sign_up(self.asha, "asha")
 
         def down(request):
             raise httpx.ConnectError("down")
 
         self.use_settings(httpx.MockTransport(down))
         for path in ("/api/chat/info", "/api/auth/status"):
-            self.assertEqual(self.browser.get(path).status_code, 503)
-        self.assertEqual(self.browser.post("/api/auth/login", json=OWNER).status_code, 503)
+            self.assertEqual(self.asha.get(path).status_code, 503)
+        self.assertEqual(self.log_in(self.asha, "asha").status_code, 503)
+
+    # ---- what belongs to whom
+
+    def test_users_see_only_their_own_documents_and_chats(self):
+        self.sign_up(self.asha, "asha")
+        self.sign_up(self.ben, "ben")
+        doc = self.storage("/documents", owner_id=1, filename="resume.pdf", file_path="x", size=1)
+        tree = self.storage("/trees", doc_id=doc, tree_data=[{"title": "Resume"}])
+        # An owner in the request must not count
+        chat = self.asha.post("/api/conversations", json={"title": "Hi", "doc_id": doc, "owner_id": 2}).json()["id"]
+        self.storage(f"/conversations/{chat}/messages", role="user", content="Hi")
+
+        def listed(browser):
+            return (len(browser.get("/api/documents").json()["documents"]),
+                    len(browser.get("/api/conversations").json()["conversations"]))
+
+        self.assertEqual((listed(self.asha), listed(self.ben)), ((1, 1), (0, 0)))
+
+        # Every route with an ID in it, so a new one cannot be forgotten
+        ids = {"doc_id": doc, "tree_id": tree, "conv_id": chat}
+        checked = 0
+        for method, path in sorted(self.routes()):
+            if "{" not in path or "/emit/" in path:
+                continue
+            theirs = self.ben.request(method, path.format(**ids))
+            missing = self.ben.request(method, re.sub(r"\{[^}]+\}", "999", path))
+            self.assertEqual((theirs.status_code, theirs.json()), (404, missing.json()), f"{method} {path}")
+            checked += 1
+        self.assertEqual(checked, 7)
+        question = {"question": "Name?", "document_id": doc}
+        self.assertEqual(self.ben.post("/api/query", json=question).status_code, 404)
+        self.assertEqual(self.forwarded, [])
+
+        for path in (f"/api/documents/{doc}", f"/api/trees/{tree}", f"/api/trees/document/{doc}",
+                     f"/api/conversations/{chat}"):
+            self.assertEqual(self.asha.get(path).status_code, 200, path)
+        self.assertEqual(self.asha.post("/api/query", json=question).status_code, 200)
+        self.assertEqual(self.asha.post(f"/api/trees/generate/{doc}").status_code, 200)
+        self.assertEqual(self.asha.delete(f"/api/conversations/{chat}").status_code, 200)
+        self.assertEqual(self.asha.delete(f"/api/documents/{doc}").status_code, 200)
+        self.assertEqual(listed(self.asha), (0, 0))
+
+    def test_uploads_belong_to_the_user(self):
+        self.sign_up(self.asha, "asha")
+        self.sign_up(self.ben, "ben")
+        self.ben.post("/api/documents/upload?owner_id=1", files={"file": ("a.pdf", b"%PDF", "application/pdf")})
+        self.assertEqual(self.forwarded, [("documents", "/upload", {"owner_id": "2"})])
+
+    def test_only_the_admin_manages_the_shared_settings(self):
+        self.sign_up(self.asha, "asha")
+        self.sign_up(self.ben, "ben")
+        checked = 0
+        for method, path in self.routes():
+            if path.startswith(("/api/settings", "/api/usage", "/api/cache", "/api/stats", "/api/chat/emit")):
+                path = path.format(event_type="tree-started")
+                self.assertEqual(self.ben.request(method, path, json={}).status_code, 403, f"{method} {path}")
+                checked += 1
+        self.assertGreater(checked, 12)
+        self.assertEqual(self.forwarded, [])
+        self.assertEqual(self.asha.get("/api/settings/key-status").status_code, 200)
+
+    def test_asking_for_missing_items_does_not_cut_off_everyone(self):
+        self.sign_up(self.asha, "asha")
+        for _ in range(8):
+            self.assertEqual(self.asha.get("/api/documents/999").status_code, 404)
+        self.assertEqual(self.asha.get("/api/documents").status_code, 200)
 
 
 if __name__ == "__main__":

@@ -29,20 +29,23 @@ class FakeSocket:
 
 
 class QueryTests(unittest.IsolatedAsyncioTestCase):
-    async def ask(self, storage_status=200, query_reply=httpx.Response(200, json=RESULT)):
+    async def ask(self, storage_status=200, query_reply=httpx.Response(200, json=RESULT), owners=(1, 1)):
         """Returns everything that happened, in order: events sent and messages saved"""
         log = []
 
         def services(request):
             if request.url.host == "query-service":
+                log.append(("asked", json.loads(request.content)))
                 return query_reply
+            if request.method == "GET":
+                return httpx.Response(200, json={"owner_id": owners["conversations" in request.url.path]})
             log.append(("saved", {"path": request.url.path, **json.loads(request.content)}))
             return httpx.Response(storage_status, json={"id": len(log)})
 
         client = httpx.AsyncClient
-        with mock.patch.object(query, "is_logged_in", mock.AsyncMock(return_value=True)), \
+        with mock.patch.object(query, "current_user", mock.AsyncMock(return_value={"id": 1})), \
                 mock.patch.object(query.asyncio, "sleep", mock.AsyncMock()), \
-                mock.patch.object(query.httpx, "AsyncClient",
+                mock.patch.object(httpx, "AsyncClient",
                                   lambda **options: client(transport=httpx.MockTransport(services), **options)):
             await query.handle_query(FakeSocket(log), "sid", QUESTION)
         return log
@@ -59,8 +62,8 @@ class QueryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_the_answer_is_saved_before_it_is_streamed(self):
         events = [event for event, _ in await self.ask()]
-        self.assertEqual(events[:3], ["saved", "query:started", "saved"])
-        self.assertIn("query:answer_stream", events[3:])
+        self.assertEqual(events[:4], ["saved", "query:started", "asked", "saved"])
+        self.assertIn("query:answer_stream", events[4:])
 
     async def test_the_finished_answer_carries_its_saved_id(self):
         complete = dict(await self.ask())["query:answer_complete"]
@@ -73,9 +76,14 @@ class QueryTests(unittest.IsolatedAsyncioTestCase):
                 complete = dict(await self.ask(storage_status=status))["query:answer_complete"]
             self.assertEqual((complete["answer"], complete["message_id"]), ("An A.", None))
 
+    async def test_other_peoples_documents_and_chats_are_refused(self):
+        for owners, kind in (((2, 1), "document"), ((1, 2), "conversation")):
+            log = await self.ask(owners=owners)  # nothing saved, nothing asked
+            self.assertEqual(log, [("query:error", {"message": f"This {kind} was not found.", "conversation_id": 77})])
+
     async def test_a_failed_query_keeps_the_question(self):
         log = await self.ask(query_reply=httpx.Response(500, json={"detail": "No key"}))
-        self.assertEqual([event for event, _ in log], ["saved", "query:started", "query:error"])
+        self.assertEqual([event for event, _ in log], ["saved", "query:started", "asked", "query:error"])
         self.assertEqual(log[-1][1], {"message": "No key", "conversation_id": 77})
 
 

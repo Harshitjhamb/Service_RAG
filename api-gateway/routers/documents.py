@@ -1,7 +1,7 @@
 """Document management endpoints"""
 from fastapi import APIRouter, HTTPException, UploadFile, File, Depends
 import logging
-from dependencies import get_service_registry, ServiceRegistry
+from dependencies import get_service_registry, logged_in_user, owned_document, ServiceRegistry, User
 
 logger = logging.getLogger(__name__)
 
@@ -11,6 +11,7 @@ router = APIRouter(prefix="/api/documents", tags=["documents"])
 @router.post("/upload")
 async def upload_document(
     file: UploadFile = File(...),
+    user: User = Depends(logged_in_user),
     registry: ServiceRegistry = Depends(get_service_registry)
 ):
     """Upload PDF document with retry logic"""
@@ -24,7 +25,7 @@ async def upload_document(
         files = {"file": (file.filename, content, file.content_type)}
 
         # Make request with automatic retries
-        response = await client.post("/upload", files=files)
+        response = await client.post("/upload", params={"owner_id": user.id}, files=files)
         return response.json()
 
     except HTTPException:
@@ -35,11 +36,14 @@ async def upload_document(
 
 
 @router.get("")
-async def list_documents(registry: ServiceRegistry = Depends(get_service_registry)):
-    """List all documents"""
+async def list_documents(
+    user: User = Depends(logged_in_user),
+    registry: ServiceRegistry = Depends(get_service_registry)
+):
+    """List the user's documents"""
     try:
         client = registry.get("storage")
-        response = await client.get("/documents")
+        response = await client.get("/documents", params={"owner_id": user.id})
         return response.json()
     except Exception as e:
         logger.error(f"Failed to list documents: {str(e)}")
@@ -47,18 +51,12 @@ async def list_documents(registry: ServiceRegistry = Depends(get_service_registr
 
 
 @router.get("/{doc_id}")
-async def get_document(doc_id: int, registry: ServiceRegistry = Depends(get_service_registry)):
+async def get_document(document: dict = Depends(owned_document)):
     """Get document details"""
-    try:
-        client = registry.get("storage")
-        response = await client.get(f"/documents/{doc_id}")
-        return response.json()
-    except Exception as e:
-        logger.error(f"Failed to get document {doc_id}: {str(e)}")
-        raise HTTPException(status_code=404, detail="Document not found")
+    return document
 
 
-@router.delete("/{doc_id}")
+@router.delete("/{doc_id}", dependencies=[Depends(owned_document)])
 async def delete_document(doc_id: int, registry: ServiceRegistry = Depends(get_service_registry)):
     """Delete document"""
     try:

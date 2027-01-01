@@ -4,6 +4,7 @@ from typing import Optional, List, Dict, Any
 
 class Document(BaseModel):
     id: Optional[int] = None
+    owner_id: int
     filename: str
     file_path: str
     size: int
@@ -42,5 +43,6 @@ class Conversation(BaseModel):
 
 
 class ConversationCreate(BaseModel):
+    owner_id: int
     title: str
     doc_id: Optional[int] = None

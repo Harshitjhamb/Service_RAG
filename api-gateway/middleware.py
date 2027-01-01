@@ -34,6 +34,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
                 return JSONResponse(status_code=503, content={"detail": "Login is unavailable right now. Try again in a moment."})
             if user is None:
                 return JSONResponse(status_code=401, content={"detail": "Please log in."})
+            request.state.user = user
         return await call_next(request)
 
 

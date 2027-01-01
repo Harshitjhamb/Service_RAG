@@ -1,11 +1,11 @@
 """Cache management endpoints"""
 from fastapi import APIRouter, HTTPException, Depends
 import logging
-from dependencies import get_service_registry, ServiceRegistry
+from dependencies import admin_only, get_service_registry, ServiceRegistry
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/cache", tags=["cache"])
+router = APIRouter(prefix="/api/cache", tags=["cache"], dependencies=[Depends(admin_only)])
 
 
 @router.get("/stats")

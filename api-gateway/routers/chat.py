@@ -3,7 +3,7 @@
 from fastapi import APIRouter, HTTPException, Depends
 from typing import Dict, Any
 import logging
-from dependencies import get_service_registry, ServiceRegistry
+from dependencies import admin_only, get_service_registry, ServiceRegistry
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/chat", tags=["chat"])
 
@@ -42,7 +42,7 @@ async def chat_info():
         }
     }
 
-@router.post("/emit/{event_type}")
+@router.post("/emit/{event_type}", dependencies=[Depends(admin_only)])
 async def emit_chat_event(
     event_type: str,
     data: Dict[str, Any],

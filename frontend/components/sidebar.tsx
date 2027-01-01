@@ -46,7 +46,7 @@ export function Sidebar({
   onOpenChat,
   onSettingsClick,
 }: SidebarProps) {
-  const { username, logout } = useAuth()
+  const { user, logout } = useAuth()
   const [isCollapsed, setIsCollapsed] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [conversations, setConversations] = useState<Conversation[] | null>(null)
@@ -256,12 +256,12 @@ export function Sidebar({
         <Button
           variant="ghost"
           className={cn('w-full justify-start', isCollapsed && 'justify-center')}
-          title={`Logged in as ${username}`}
+          title={`Logged in as ${user.username}`}
           aria-label="Log out"
-          onClick={() => logout().catch((error) => toast.error(error.message))}
+          onClick={logout}
         >
           <LogOut size={18} className={cn('shrink-0', !isCollapsed && 'mr-2')} />
-          {!isCollapsed && <span className="truncate">Log out ({username})</span>}
+          {!isCollapsed && <span className="truncate">Log out ({user.username})</span>}
         </Button>
       </div>
 

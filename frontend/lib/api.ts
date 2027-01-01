@@ -23,43 +23,55 @@ const api = axios.create({
 /** Window event fired when the server no longer accepts the login */
 export const AUTH_EXPIRED = 'auth:expired'
 
-export interface AuthStatus {
-  setup_needed: boolean
-  username: string | null
+export interface User {
+  id: number
+  username: string
+  is_admin: boolean // may change the settings everyone shares, such as the OpenAI key
+  has_security_question: boolean
 }
 
-export interface LoggedIn {
-  username: string
-  recovery_code: string | null // only when a new one was created
+export interface AuthStatus {
+  has_accounts: boolean
+  user: User | null
+}
+
+interface SecurityQuestion {
+  question: string
+  answer: string
 }
 
 export const authApi = {
   /**
-   * Who is logged in, and whether the account still has to be created
+   * Who is logged in, and whether anyone has signed up yet
    */
   getStatus: async (): Promise<AuthStatus> => {
     const response = await api.get<AuthStatus>('/api/auth/status')
     return response.data
   },
 
-  /**
-   * Create the one account and log in
-   */
-  setup: async (username: string, password: string): Promise<LoggedIn> => {
-    const response = await api.post<LoggedIn>('/api/auth/setup', { username, password })
+  signUp: async (form: SecurityQuestion & { username: string; password: string }): Promise<User> => {
+    const response = await api.post<User>('/api/auth/signup', form)
     return response.data
   },
 
-  login: async (username: string, password: string): Promise<LoggedIn> => {
-    const response = await api.post<LoggedIn>('/api/auth/login', { username, password })
+  login: async (username: string, password: string): Promise<User> => {
+    const response = await api.post<User>('/api/auth/login', { username, password })
     return response.data
   },
 
   /**
-   * Forgotten password: set a new one with the recovery code and log in
+   * Forgotten password, step 1: the question to answer
    */
-  recover: async (code: string, password: string): Promise<LoggedIn> => {
-    const response = await api.post<LoggedIn>('/api/auth/recover', { code, password })
+  getSecurityQuestion: async (username: string): Promise<string> => {
+    const response = await api.post<{ question: string }>('/api/auth/forgot-password', { username })
+    return response.data.question
+  },
+
+  /**
+   * Forgotten password, step 2: set a new one and log in
+   */
+  resetPassword: async (form: { username: string; answer: string; password: string }): Promise<User> => {
+    const response = await api.post<User>('/api/auth/reset-password', form)
     return response.data
   },
 
@@ -68,11 +80,10 @@ export const authApi = {
   },
 
   /**
-   * Create a new recovery code. The old one stops working.
+   * Replacing a question needs the current password. Choosing the first one does not.
    */
-  replaceRecoveryCode: async (password: string): Promise<string> => {
-    const response = await api.post<{ recovery_code: string }>('/api/auth/recovery-code', { password })
-    return response.data.recovery_code
+  setSecurityQuestion: async (form: SecurityQuestion & { password?: string }): Promise<void> => {
+    await api.post('/api/auth/security-question', form)
   },
 
   logout: async (): Promise<void> => {

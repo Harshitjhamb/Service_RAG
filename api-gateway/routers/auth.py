@@ -1,52 +1,36 @@
-"""Login endpoints. The session token lives in a cookie that page scripts cannot read."""
+"""Account endpoints. The session token lives in a cookie that page scripts cannot read."""
+from typing import Any, Dict
+
 from fastapi import APIRouter, HTTPException, Request, Response
 import httpx
 
 from dependencies import SESSION_COOKIE, auth_client, current_user
-from pydantic import BaseModel
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
-
-class Credentials(BaseModel):
-    username: str
-    password: str
+UNAVAILABLE = "Login is unavailable right now. Try again in a moment."
 
 
-class Recovery(BaseModel):
-    code: str
-    password: str
-
-
-class PasswordChange(BaseModel):
-    current_password: str
-    new_password: str
-
-
-class PasswordConfirmation(BaseModel):
-    password: str
-
-
-async def _forward(path: str, body: BaseModel, request: Request) -> dict:
-    """Send to the settings service, which checks the login itself where one is needed"""
+async def _forward(path: str, form: Dict[str, Any], request: Request) -> dict:
+    """Send to the settings service, which checks the form, and the login where one is needed"""
     token = request.cookies.get(SESSION_COOKIE)
     headers = {"Authorization": f"Bearer {token}"} if token else {}
     try:
-        reply = await auth_client.post(path, json=body.model_dump(), headers=headers)
+        reply = await auth_client.post(path, json=form, headers=headers)
     except httpx.HTTPError:
-        raise HTTPException(status_code=503, detail="Login is unavailable right now. Try again in a moment.")
+        raise HTTPException(status_code=503, detail=UNAVAILABLE)
     if reply.status_code != 200:
         raise HTTPException(status_code=reply.status_code, detail=reply.json().get("detail"))
     return reply.json()
 
 
-async def _start_session(path: str, body: BaseModel, request: Request, response: Response):
-    session = await _forward(path, body, request)
+async def _start_session(path: str, form: Dict[str, Any], request: Request, response: Response) -> dict:
+    session = await _forward(path, form, request)
     response.set_cookie(
         SESSION_COOKIE, session["token"], max_age=session["max_age"],
         httponly=True, samesite="strict", secure=request.url.scheme == "https",
     )
-    return {"username": session["username"], "recovery_code": session["recovery_code"]}
+    return session["user"]
 
 
 @router.get("/status")
@@ -55,35 +39,41 @@ async def status(request: Request):
     try:
         reply = await auth_client.get("/auth/status")
         reply.raise_for_status()
-        return {**reply.json(), "username": await current_user(request)}
+        return {**reply.json(), "user": await current_user(request)}
     except httpx.HTTPError:
-        raise HTTPException(status_code=503, detail="Login is unavailable right now. Try again in a moment.")
+        raise HTTPException(status_code=503, detail=UNAVAILABLE)
 
 
-@router.post("/setup")
-async def setup(credentials: Credentials, request: Request, response: Response):
-    return await _start_session("/auth/setup", credentials, request, response)
+@router.post("/signup")
+async def sign_up(form: Dict[str, Any], request: Request, response: Response):
+    return await _start_session("/auth/signup", form, request, response)
 
 
 @router.post("/login")
-async def login(credentials: Credentials, request: Request, response: Response):
-    return await _start_session("/auth/login", credentials, request, response)
+async def login(form: Dict[str, Any], request: Request, response: Response):
+    return await _start_session("/auth/login", form, request, response)
 
 
-@router.post("/recover")
-async def recover(recovery: Recovery, request: Request, response: Response):
-    """Forgotten password: set a new one with the recovery code"""
-    return await _start_session("/auth/recover", recovery, request, response)
+@router.post("/forgot-password")
+async def forgot_password(form: Dict[str, Any], request: Request):
+    """The security question to answer"""
+    return await _forward("/auth/forgot-password", form, request)
+
+
+@router.post("/reset-password")
+async def reset_password(form: Dict[str, Any], request: Request, response: Response):
+    """Forgotten password: answer the question, set a new password and log in"""
+    return await _start_session("/auth/reset-password", form, request, response)
 
 
 @router.post("/change-password")
-async def change_password(change: PasswordChange, request: Request):
-    return await _forward("/auth/change-password", change, request)
+async def change_password(form: Dict[str, Any], request: Request):
+    return await _forward("/auth/change-password", form, request)
 
 
-@router.post("/recovery-code")
-async def replace_recovery_code(confirmation: PasswordConfirmation, request: Request):
-    return await _forward("/auth/recovery-code", confirmation, request)
+@router.post("/security-question")
+async def set_security_question(form: Dict[str, Any], request: Request):
+    return await _forward("/auth/security-question", form, request)
 
 
 @router.post("/logout")

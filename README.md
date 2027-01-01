@@ -10,7 +10,7 @@ A production-ready, reasoning-based Retrieval-Augmented Generation (RAG) system 
 - **Cross-reference resolution** for equations, figures and appendices.
 - **Iterative retrieval** that backtracks or checks adjacent sections when context is missing.
 - **Hybrid lookup** combining tree navigation with exact keyword search.
-- **Login** protecting your documents, chats and OpenAI key.
+- **User accounts** that keep everyone's documents and chats private.
 - **Saved chats** in the sidebar, which you can search, reopen and delete after logging in again.
 
 ## Tech Stack
@@ -54,25 +54,30 @@ The system has nine services, each with a single responsibility: a frontend, an 
 
 Only the frontend, gateway and chat ports are open, and only on the computer running Docker. The other services are reachable only from inside Docker.
 
-## Login
+## Accounts
 
-The first visit to http://localhost:3000 asks you to create an account. Sign-up closes after that, because anyone with an account can read every document and spend your OpenAI credit.
+The app opens on a login screen where anyone can also sign up with a username, a password and a security question.
+
+- **Private by user.** Everyone sees only their own documents and chats.
+- **The first account is the admin.** Only it can see or change the shared settings, such as the OpenAI key. Everyone's questions use that key, so they spend the admin's OpenAI credit.
+- **Forgotten password.** "Forgot password?" asks the security question, sets a new password and logs out every other session. The app needs no email server for this.
+- **Settings → Account** changes the password or the security question. Both ask for the current password.
+
+How it is protected:
 
 - The gateway and the chat connection refuse every request without a login. Only `/health`, the gateway's status page and the login endpoints are public.
-- Passwords are stored as salted scrypt hashes. Five failed logins in a row pause logins for a minute.
+- Passwords and answers are stored as salted scrypt hashes. Five wrong passwords in a row pause that account's logins for a minute, and five wrong answers pause its password reset for 15 minutes.
 - A login lasts seven days. Its token is kept in an HttpOnly, SameSite cookie, and only a hash of it is stored.
 
-**Forgotten password.** The app sends no email, so it gives you a recovery code instead. The code is shown once, when you create the account. "Forgot password?" on the login screen takes the code and a new password, logs out every other session and gives you a new code. Accounts created before this existed get a code at their next login.
+An installation from before there were several accounts keeps its account as the admin, along with all its documents and chats.
 
-**Change password.** Settings → Account changes the password and can replace a lost recovery code. Both ask for the current password.
-
-If you have neither the password nor the code, run this on the computer running Docker:
+If someone cannot answer their question either, whoever runs the server can set a new password for them:
 
 ```
 docker exec -it service_rag-settings python reset_password.py
 ```
 
-Before putting the app on the internet, serve it over HTTPS, replace the development servers, and update the allowed origins in `api-gateway/dependencies.py` and `chat-service/config.py`.
+Before putting the app on the internet, serve it over HTTPS, replace the development servers, limit who can sign up, and update the allowed origins in `api-gateway/dependencies.py` and `chat-service/config.py`.
 
 ## How It Works
 
@@ -113,7 +118,7 @@ Optional Query Service environment variables:
 
 ## Tests
 
-With a service's requirements installed, run this from `api-gateway/`, `chat-service/`, `query-service/`, `settings-service/`, `storage-service/` or `tree-service/`. The gateway's tests also need the settings service's requirements, and the storage tests need `httpx`.
+With a service's requirements installed, run this from `api-gateway/`, `chat-service/`, `query-service/`, `settings-service/`, `storage-service/` or `tree-service/`. The gateway's tests also need the settings and storage services' requirements, and the storage tests need `httpx`.
 
 ```
 python -m unittest discover -s tests

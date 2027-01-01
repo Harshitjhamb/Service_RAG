@@ -3,50 +3,35 @@
 import { useState } from 'react'
 import toast from 'react-hot-toast'
 import { useAuth } from '@/components/auth/auth-gate'
-import { Field, NewPasswordFields, newPasswordProblem } from '@/components/auth/password-fields'
-import { RecoveryCode } from '@/components/auth/recovery-code'
+import {
+  checkNewPassword,
+  Field,
+  FormError,
+  NewPasswordFields,
+  SecurityQuestionFields,
+  useSubmit,
+} from '@/components/auth/form-fields'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { authApi } from '@/lib/api'
 
 export function AccountSettings() {
   return (
-    <>
+    <div className="space-y-4">
       <ChangePassword />
-      <NewRecoveryCode />
-    </>
+      <ChangeSecurityQuestion />
+    </div>
   )
 }
 
-/** Runs a form's request, keeping its error and busy state */
-function useSubmit(action: () => Promise<void>) {
-  const [error, setError] = useState('')
-  const [isBusy, setIsBusy] = useState(false)
-
-  const submit = async (event: React.FormEvent) => {
-    event.preventDefault()
-    setError('')
-    setIsBusy(true)
-    try {
-      await action()
-    } catch (e: any) {
-      setError(e.message)
-    } finally {
-      setIsBusy(false)
-    }
-  }
-  return { error, isBusy, submit }
-}
-
 function ChangePassword() {
-  const { username } = useAuth()
+  const { user } = useAuth()
   const [current, setCurrent] = useState('')
   const [password, setPassword] = useState('')
   const [repeated, setRepeated] = useState('')
 
   const { error, isBusy, submit } = useSubmit(async () => {
-    const problem = newPasswordProblem(password, repeated)
-    if (problem) throw new Error(problem)
+    checkNewPassword(password, repeated)
     await authApi.changePassword(current, password)
     setCurrent('')
     setPassword('')
@@ -59,20 +44,12 @@ function ChangePassword() {
       <CardHeader>
         <CardTitle>Change password</CardTitle>
         <CardDescription>
-          You are logged in as {username}. Changing the password logs you out on every other device.
+          You are logged in as {user.username}. Changing the password logs you out on every other device.
         </CardDescription>
       </CardHeader>
       <CardContent>
         <form onSubmit={submit} className="max-w-sm space-y-4">
-          <Field
-            id="current-password"
-            label="Current password"
-            type="password"
-            value={current}
-            onChange={(e) => setCurrent(e.target.value)}
-            autoComplete="current-password"
-            maxLength={128}
-          />
+          <CurrentPasswordField id="current-password" value={current} onChange={setCurrent} />
           <NewPasswordFields
             label="New password"
             password={password}
@@ -80,7 +57,7 @@ function ChangePassword() {
             onPassword={setPassword}
             onRepeated={setRepeated}
           />
-          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+          <FormError message={error} />
           <Button type="submit" disabled={isBusy}>Change password</Button>
         </form>
       </CardContent>
@@ -88,42 +65,58 @@ function ChangePassword() {
   )
 }
 
-function NewRecoveryCode() {
+function ChangeSecurityQuestion() {
+  const [question, setQuestion] = useState('')
+  const [answer, setAnswer] = useState('')
   const [password, setPassword] = useState('')
-  const [code, setCode] = useState('')
 
   const { error, isBusy, submit } = useSubmit(async () => {
-    setCode(await authApi.replaceRecoveryCode(password))
+    await authApi.setSecurityQuestion({ question, answer, password })
+    setQuestion('')
+    setAnswer('')
     setPassword('')
+    toast.success('Security question changed')
   })
 
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Recovery code</CardTitle>
-        <CardDescription>
-          You need it for &quot;Forgot password?&quot; on the login screen. Create a new one if you lost yours.
-        </CardDescription>
+        <CardTitle>Security question</CardTitle>
+        <CardDescription>This replaces the question and answer you chose before.</CardDescription>
       </CardHeader>
       <CardContent>
-        {code ? (
-          <RecoveryCode code={code} />
-        ) : (
-          <form onSubmit={submit} className="max-w-sm space-y-4">
-            <Field
-              id="confirm-password"
-              label="Current password"
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              autoComplete="current-password"
-              maxLength={128}
-            />
-            {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-            <Button type="submit" variant="outline" disabled={isBusy}>Create new recovery code</Button>
-          </form>
-        )}
+        <form onSubmit={submit} className="max-w-sm space-y-4">
+          <SecurityQuestionFields
+            question={question}
+            answer={answer}
+            onQuestion={setQuestion}
+            onAnswer={setAnswer}
+          />
+          <CurrentPasswordField id="confirm-password" value={password} onChange={setPassword} />
+          <FormError message={error} />
+          <Button type="submit" disabled={isBusy}>Change question</Button>
+        </form>
       </CardContent>
     </Card>
+  )
+}
+
+interface CurrentPasswordProps {
+  id: string
+  value: string
+  onChange: (value: string) => void
+}
+
+function CurrentPasswordField({ id, value, onChange }: CurrentPasswordProps) {
+  return (
+    <Field
+      id={id}
+      label="Current password"
+      type="password"
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      autoComplete="current-password"
+      maxLength={128}
+    />
   )
 }

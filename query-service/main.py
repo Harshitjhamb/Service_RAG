@@ -146,7 +146,7 @@ async def get_api_key() -> str:
                 data = response.json()
                 return data.get("key", "")
             if response.status_code == 404:
-                raise HTTPException(status_code=400, detail="No OpenAI API key saved. Add one in Settings.")
+                raise HTTPException(status_code=400, detail="No OpenAI API key saved. The admin account can add one in Settings.")
             raise HTTPException(status_code=500, detail="Failed to get API key")
     except HTTPException:
         raise

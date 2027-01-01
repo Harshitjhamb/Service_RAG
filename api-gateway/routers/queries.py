@@ -2,7 +2,7 @@
 from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel
 import logging
-from dependencies import get_service_registry, ServiceRegistry
+from dependencies import get_service_registry, logged_in_user, owned_document, ServiceRegistry, User
 
 logger = logging.getLogger(__name__)
 
@@ -19,6 +19,7 @@ class QueryRequest(BaseModel):
 @router.post("/query")
 async def query_document(
     request: QueryRequest,
+    user: User = Depends(logged_in_user),
     registry: ServiceRegistry = Depends(get_service_registry)
 ):
     """
@@ -26,6 +27,7 @@ async def query_document(
     Stage 1: Tree search to find relevant nodes
     Stage 2: Answer generation with citations
     """
+    await owned_document(request.document_id, user, registry)
     try:
         client = registry.get("queries")
         response = await client.post(

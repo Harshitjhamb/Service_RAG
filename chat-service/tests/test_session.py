@@ -27,8 +27,10 @@ class ChatLoginTests(unittest.IsolatedAsyncioTestCase):
 
         def answer(request):
             self.requests.append(request.url.path)
+            if request.url.path.startswith("/documents/"):
+                return httpx.Response(200, json={"owner_id": 7}) if request.url.path.endswith("/3") else httpx.Response(404)
             token = request.headers.get("authorization", "").removeprefix("Bearer ")
-            return httpx.Response(200 if token in self.valid else 401, json={})
+            return httpx.Response(200 if token in self.valid else 401, json={"id": 7})
 
         self.use_transport(httpx.MockTransport(answer))
         self.sio = mock.AsyncMock()
@@ -45,6 +47,7 @@ class ChatLoginTests(unittest.IsolatedAsyncioTestCase):
     async def test_connection_with_a_login(self):
         await handle_connect(self.sio, "s1", COOKIE)
         self.sio.save_session.assert_awaited_once_with("s1", {"token": "good"})
+        self.sio.enter_room.assert_awaited_once_with("s1", "user:7")
         self.assertEqual(self.events(), ["connected"])
 
     async def test_connection_without_a_login_is_refused(self):
@@ -58,7 +61,8 @@ class ChatLoginTests(unittest.IsolatedAsyncioTestCase):
             raise httpx.ConnectError("down")
 
         self.use_transport(httpx.MockTransport(down))
-        self.assertFalse(await session.is_logged_in("good"))
+        self.assertIsNone(await session.current_user("good"))
+        self.assertIsNone(await session.owner_of("documents", 3))
 
     async def test_questions_stop_when_the_login_ends(self):
         self.valid.clear()
@@ -69,8 +73,16 @@ class ChatLoginTests(unittest.IsolatedAsyncioTestCase):
 
     def test_only_other_services_can_send_events(self):
         for host, status in (("localhost:8004", 404), ("evil.example", 404), ("chat-service:8004", 200)):
-            reply = TestClient(main.app).post("/emit/tree-started", json={}, headers={"Host": host})
+            reply = TestClient(main.app).post("/emit/tree-started", json={"doc_id": 3}, headers={"Host": host})
             self.assertEqual(reply.status_code, status, host)
+
+    def test_document_events_reach_only_the_owner(self):
+        with mock.patch.object(main.sio, "emit", self.sio.emit):
+            client = TestClient(main.app, headers={"Host": "chat-service:8004"})
+            client.post("/emit/tree-completed", json={"doc_id": 3})
+            self.assertEqual(client.post("/emit/tree-completed", json={"doc_id": 4}).json()["status"], "skipped")
+            self.assertEqual(client.post("/emit/made-up", json={"doc_id": 3}).status_code, 404)
+        self.sio.emit.assert_awaited_once_with("tree:completed", {"doc_id": 3}, room="user:7")
 
     def test_only_the_frontend_may_connect(self):
         self.assertEqual(main.sio.eio.cors_allowed_origins, ["http://localhost:3000"])
