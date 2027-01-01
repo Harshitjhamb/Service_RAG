@@ -16,7 +16,7 @@ async def list_conversations(registry: ServiceRegistry = Depends(get_service_reg
         return response.json()
     except Exception as e:
         logger.error(f"Failed to list conversations: {str(e)}")
-        return []
+        raise HTTPException(status_code=500, detail="Could not load your chats")
 
 
 @router.get("/{conv_id}")

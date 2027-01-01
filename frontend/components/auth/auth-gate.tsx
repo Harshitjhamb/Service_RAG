@@ -2,7 +2,9 @@
 
 import { createContext, useCallback, useContext, useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { LoginForm } from '@/components/auth/login-form'
+import { RecoveryCode } from '@/components/auth/recovery-code'
 import { AUTH_EXPIRED, authApi, type AuthStatus } from '@/lib/api'
 import { wsManager } from '@/lib/websocket'
 
@@ -22,6 +24,7 @@ export function useAuth(): Auth {
 /** Shows the app only to a logged-in user, so nothing loads before that. */
 export function AuthGate({ children }: { children: React.ReactNode }) {
   const [status, setStatus] = useState<AuthStatus | null>(null)
+  const [recoveryCode, setRecoveryCode] = useState<string | null>(null)
   const [error, setError] = useState('')
 
   const load = useCallback(async () => {
@@ -35,6 +38,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
 
   const showLogin = useCallback(() => {
     wsManager.disconnect()
+    setRecoveryCode(null)
     setStatus({ setup_needed: false, username: null })
   }, [])
 
@@ -62,8 +66,27 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
     return (
       <LoginForm
         isSetup={status.setup_needed}
-        onSuccess={(username) => setStatus({ setup_needed: false, username })}
+        onSuccess={({ username, recovery_code }) => {
+          setRecoveryCode(recovery_code)
+          setStatus({ setup_needed: false, username })
+        }}
       />
+    )
+  }
+  if (recoveryCode) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-muted p-4">
+        <Card className="w-full max-w-sm">
+          <CardHeader>
+            <p className="text-sm font-semibold text-muted-foreground">Service_RAG</p>
+            <CardTitle>Save your recovery code</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <RecoveryCode code={recoveryCode} />
+            <Button className="w-full" onClick={() => setRecoveryCode(null)}>I have saved it</Button>
+          </CardContent>
+        </Card>
+      </div>
     )
   }
   return (

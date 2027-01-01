@@ -72,6 +72,10 @@ def init_db():
         )
     ''')
 
+    # Added later, so older databases do not have it yet
+    if "metadata" not in [column[1] for column in conn.execute("PRAGMA table_info(messages)")]:
+        conn.execute("ALTER TABLE messages ADD COLUMN metadata TEXT")
+
     conn.commit()
     conn.close()
 

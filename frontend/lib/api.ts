@@ -28,6 +28,11 @@ export interface AuthStatus {
   username: string | null
 }
 
+export interface LoggedIn {
+  username: string
+  recovery_code: string | null // only when a new one was created
+}
+
 export const authApi = {
   /**
    * Who is logged in, and whether the account still has to be created
@@ -40,14 +45,34 @@ export const authApi = {
   /**
    * Create the one account and log in
    */
-  setup: async (username: string, password: string): Promise<{ username: string }> => {
-    const response = await api.post('/api/auth/setup', { username, password })
+  setup: async (username: string, password: string): Promise<LoggedIn> => {
+    const response = await api.post<LoggedIn>('/api/auth/setup', { username, password })
     return response.data
   },
 
-  login: async (username: string, password: string): Promise<{ username: string }> => {
-    const response = await api.post('/api/auth/login', { username, password })
+  login: async (username: string, password: string): Promise<LoggedIn> => {
+    const response = await api.post<LoggedIn>('/api/auth/login', { username, password })
     return response.data
+  },
+
+  /**
+   * Forgotten password: set a new one with the recovery code and log in
+   */
+  recover: async (code: string, password: string): Promise<LoggedIn> => {
+    const response = await api.post<LoggedIn>('/api/auth/recover', { code, password })
+    return response.data
+  },
+
+  changePassword: async (currentPassword: string, newPassword: string): Promise<void> => {
+    await api.post('/api/auth/change-password', { current_password: currentPassword, new_password: newPassword })
+  },
+
+  /**
+   * Create a new recovery code. The old one stops working.
+   */
+  replaceRecoveryCode: async (password: string): Promise<string> => {
+    const response = await api.post<{ recovery_code: string }>('/api/auth/recovery-code', { password })
+    return response.data.recovery_code
   },
 
   logout: async (): Promise<void> => {
@@ -316,26 +341,25 @@ export const queryApi = {
 
 export interface Message {
   id: number
-  conversation_id: number
   role: 'user' | 'assistant'
   content: string
-  tokens: number
-  cost: number
-  metadata?: string
+  tokens: number | null
+  cost: number | null
+  metadata: { citations: Citation[]; cached: boolean; relevant_nodes: string[] } | null
   created_at: string
 }
 
 export interface Conversation {
   id: number
   title: string
+  doc_id: number | null
   created_at: string
   updated_at: string
-  message_count?: number
 }
 
 export const conversationsApi = {
   /**
-   * Get all conversations
+   * Get all conversations that have messages, latest first
    */
   getAll: async (): Promise<Conversation[]> => {
     const response = await api.get<{ conversations: Conversation[] }>('/api/conversations')
@@ -353,8 +377,8 @@ export const conversationsApi = {
   /**
    * Create a new conversation
    */
-  create: async (title: string): Promise<Conversation> => {
-    const response = await api.post<Conversation>('/api/conversations', { title })
+  create: async (title: string, docId: number): Promise<Conversation> => {
+    const response = await api.post<Conversation>('/api/conversations', { title, doc_id: docId })
     return response.data
   },
 
@@ -399,7 +423,7 @@ api.interceptors.response.use(
       // Server responded with error
       const message = error.response.data?.detail || error.response.data?.message || error.message
       console.error('API Error:', message)
-      if (error.response.status === 401 && !error.config?.url?.startsWith('/api/auth/')) {
+      if (error.response.status === 401 && error.config?.url !== '/api/auth/login') {
         window.dispatchEvent(new Event(AUTH_EXPIRED))
       }
       throw new Error(message)

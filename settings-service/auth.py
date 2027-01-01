@@ -17,6 +17,8 @@ DATABASE = "data/settings.db"
 SESSION_SECONDS = 7 * 24 * 3600
 MIN_PASSWORD, MAX_PASSWORD, MAX_USERNAME = 8, 128, 64
 MAX_FAILURES, LOCK_SECONDS = 5, 60
+CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTVWXYZ"  # no characters that look alike
+CODE_GROUPS, CODE_GROUP_LENGTH = 5, 4
 SCRYPT_N, SCRYPT_R, SCRYPT_P = 2 ** 15, 8, 3
 
 
@@ -37,9 +39,13 @@ def init_auth_tables() -> None:
                 id INTEGER PRIMARY KEY CHECK (id = 1),
                 username TEXT NOT NULL,
                 password_hash TEXT NOT NULL,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                recovery_hash TEXT
             )
         """)
+        # Added later, so older databases do not have it yet
+        if "recovery_hash" not in [column[1] for column in conn.execute("PRAGMA table_info(account)")]:
+            conn.execute("ALTER TABLE account ADD COLUMN recovery_hash TEXT")
         conn.execute("""
             CREATE TABLE IF NOT EXISTS sessions (
                 token_hash TEXT PRIMARY KEY,
@@ -73,7 +79,7 @@ def check_new_password(password: str) -> None:
 
 
 class LoginThrottle:
-    """Pauses logins after repeated failures, so passwords cannot be guessed quickly."""
+    """Pauses attempts after repeated failures, so passwords cannot be guessed quickly."""
 
     def __init__(self):
         self._lock = threading.Lock()
@@ -86,7 +92,7 @@ class LoginThrottle:
             now = time.monotonic()
             if now < self._locked_until:
                 wait = int(self._locked_until - now) + 1
-                raise AuthError(429, f"Too many failed logins. Try again in {wait} seconds.")
+                raise AuthError(429, f"Too many failed attempts. Try again in {wait} seconds.")
             self._failures += 1
             if self._failures >= MAX_FAILURES:
                 self._failures = 0
@@ -99,10 +105,11 @@ class LoginThrottle:
 
 
 throttle = LoginThrottle()
+recovery_throttle = LoginThrottle()  # separate, so failed logins do not block "Forgot password?"
 
 
 # ----------------------------------------------------------------------------
-# Account and sessions
+# Account
 # ----------------------------------------------------------------------------
 
 def account_name() -> Optional[str]:
@@ -129,24 +136,95 @@ def create_account(username: str, password: str) -> str:
 def login(username: str, password: str) -> str:
     """Returns a session token."""
     throttle.attempt()
-    with closing(sqlite3.connect(DATABASE)) as conn:
-        row = conn.execute("SELECT username, password_hash FROM account").fetchone()
-    # Check both every time, so the response does not reveal which one was wrong.
-    name_ok = bool(row) and hmac.compare_digest(username.strip().lower().encode(), row[0].lower().encode())
-    password_ok = bool(row) and len(password) <= MAX_PASSWORD and password_matches(password, row[1])
-    if not (name_ok and password_ok):
+    if not _credentials_match(username, password):
         raise AuthError(401, "Wrong username or password.")
     throttle.succeeded()
     return _start_session()
 
 
+def _credentials_match(username: str, password: str) -> bool:
+    with closing(sqlite3.connect(DATABASE)) as conn:
+        row = conn.execute("SELECT username, password_hash FROM account").fetchone()
+    # Check both every time, so the response does not reveal which one was wrong.
+    name_ok = bool(row) and hmac.compare_digest(username.strip().lower().encode(), row[0].lower().encode())
+    password_ok = bool(row) and len(password) <= MAX_PASSWORD and password_matches(password, row[1])
+    return name_ok and password_ok
+
+
 def reset_password(password: str) -> None:
-    """Set a new password and log out everywhere."""
+    """Set a new password and log out everywhere. The next login gets a new recovery code."""
     check_new_password(password)
     with closing(sqlite3.connect(DATABASE)) as conn, conn:
-        if not conn.execute("UPDATE account SET password_hash = ?", (hash_password(password),)).rowcount:
+        if not conn.execute("UPDATE account SET password_hash = ?, recovery_hash = NULL",
+                            (hash_password(password),)).rowcount:
             raise AuthError(404, "There is no account yet. Open the app to create one.")
         conn.execute("DELETE FROM sessions")
+
+
+def change_password(token: str, current: str, new: str) -> None:
+    """Set a new password and log out every other session."""
+    _confirm_password(token, current)
+    check_new_password(new)
+    with closing(sqlite3.connect(DATABASE)) as conn, conn:
+        conn.execute("UPDATE account SET password_hash = ?", (hash_password(new),))
+        conn.execute("DELETE FROM sessions WHERE token_hash != ?", (_token_hash(token),))
+
+
+def _confirm_password(token: str, password: str) -> None:
+    """Ask for the password again, so an unlocked computer is not enough to take over the account."""
+    username = session_user(token)
+    if username is None:
+        raise AuthError(401, "Please log in.")
+    throttle.attempt()
+    if not _credentials_match(username, password):
+        raise AuthError(403, "The current password is wrong.")
+    throttle.succeeded()
+
+
+# ----------------------------------------------------------------------------
+# Recovery code: sets a new password when the old one is forgotten
+# ----------------------------------------------------------------------------
+
+def recover(code: str, password: str) -> str:
+    """Use the recovery code to set a new password. Logs out everywhere and returns a session token."""
+    check_new_password(password)
+    recovery_throttle.attempt()
+    with closing(sqlite3.connect(DATABASE)) as conn, conn:
+        # Checking and clearing the code in one step means it works only once.
+        if not conn.execute("UPDATE account SET password_hash = ?, recovery_hash = NULL WHERE recovery_hash = ?",
+                            (hash_password(password), _code_hash(code))).rowcount:
+            raise AuthError(400, "That recovery code is not right.")
+        conn.execute("DELETE FROM sessions")
+    recovery_throttle.succeeded()
+    throttle.succeeded()
+    return _start_session()
+
+
+def missing_recovery_code() -> Optional[str]:
+    """Create the recovery code if the account has none. Only its hash is kept, so it is shown once."""
+    groups = ["".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_GROUP_LENGTH)) for _ in range(CODE_GROUPS)]
+    code = "-".join(groups)
+    with closing(sqlite3.connect(DATABASE)) as conn, conn:
+        created = conn.execute("UPDATE account SET recovery_hash = ? WHERE recovery_hash IS NULL",
+                               (_code_hash(code),)).rowcount
+    return code if created else None
+
+
+def replace_recovery_code(token: str, password: str) -> Optional[str]:
+    _confirm_password(token, password)
+    with closing(sqlite3.connect(DATABASE)) as conn, conn:
+        conn.execute("UPDATE account SET recovery_hash = NULL")
+    return missing_recovery_code()
+
+
+def _code_hash(code: str) -> str:
+    """The code is long and random, so a plain hash is enough. Spaces, dashes and case do not matter."""
+    return _token_hash("".join(character for character in code.upper() if character.isalnum()))
+
+
+# ----------------------------------------------------------------------------
+# Sessions
+# ----------------------------------------------------------------------------
 
 
 def session_user(token: str) -> Optional[str]:

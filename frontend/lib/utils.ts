@@ -27,6 +27,11 @@ export function formatTime(date: Date | string): string {
   }).format(d)
 }
 
+/** The storage service sends UTC times without saying so, such as "2027-01-01 18:30:00" */
+export function parseUtc(timestamp: string): Date {
+  return new Date(`${timestamp.replace(' ', 'T')}Z`)
+}
+
 export function formatBytes(bytes: number, decimals = 2): string {
   if (bytes === 0) return '0 Bytes'
   const k = 1024

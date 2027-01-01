@@ -56,7 +56,7 @@ export function MessageBubble({ message }: MessageBubbleProps) {
         )}
       >
         {/* Cost Badge */}
-        {message.cost && !isUser && (
+        {!!message.cost && !isUser && (
           <div className="absolute -right-2 -top-2 flex items-center gap-1 rounded-full bg-background border px-2 py-0.5 text-xs text-muted-foreground shadow-sm">
             <DollarSign size={10} />
             {message.cost.toFixed(3)}

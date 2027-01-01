@@ -11,6 +11,7 @@ A production-ready, reasoning-based Retrieval-Augmented Generation (RAG) system 
 - **Iterative retrieval** that backtracks or checks adjacent sections when context is missing.
 - **Hybrid lookup** combining tree navigation with exact keyword search.
 - **Login** protecting your documents, chats and OpenAI key.
+- **Saved chats** in the sidebar, which you can search, reopen and delete after logging in again.
 
 ## Tech Stack
 
@@ -61,7 +62,11 @@ The first visit to http://localhost:3000 asks you to create an account. Sign-up 
 - Passwords are stored as salted scrypt hashes. Five failed logins in a row pause logins for a minute.
 - A login lasts seven days. Its token is kept in an HttpOnly, SameSite cookie, and only a hash of it is stored.
 
-If you forget the password, this sets a new one and logs out every session:
+**Forgotten password.** The app sends no email, so it gives you a recovery code instead. The code is shown once, when you create the account. "Forgot password?" on the login screen takes the code and a new password, logs out every other session and gives you a new code. Accounts created before this existed get a code at their next login.
+
+**Change password.** Settings → Account changes the password and can replace a lost recovery code. Both ask for the current password.
+
+If you have neither the password nor the code, run this on the computer running Docker:
 
 ```
 docker exec -it service_rag-settings python reset_password.py
@@ -108,7 +113,7 @@ Optional Query Service environment variables:
 
 ## Tests
 
-With a service's requirements installed, run this from `api-gateway/`, `chat-service/`, `query-service/`, `settings-service/` or `tree-service/`. The gateway's tests also need the settings service's requirements.
+With a service's requirements installed, run this from `api-gateway/`, `chat-service/`, `query-service/`, `settings-service/`, `storage-service/` or `tree-service/`. The gateway's tests also need the settings service's requirements, and the storage tests need `httpx`.
 
 ```
 python -m unittest discover -s tests

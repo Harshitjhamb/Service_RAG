@@ -20,7 +20,7 @@ class AuthTests(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         for name, value in {"DATABASE": os.path.join(folder.name, "settings.db"), "SCRYPT_N": 2 ** 4,
-                            "throttle": auth.LoginThrottle()}.items():
+                            "throttle": auth.LoginThrottle(), "recovery_throttle": auth.LoginThrottle()}.items():
             patcher = mock.patch.object(auth, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -101,12 +101,84 @@ class AuthTests(unittest.TestCase):
         self.assert_refused(401, auth.login, "asha", PASSWORD)
         self.assertTrue(auth.login("asha", "a new password"))
 
+    def test_the_recovery_code_sets_a_new_password_once(self):
+        old_session = auth.create_account("asha", PASSWORD)
+        code = auth.missing_recovery_code()
+        self.assertIsNone(auth.missing_recovery_code())  # shown once
+        self.assert_refused(400, auth.recover, code, "short")  # does not use up the code
+        token = auth.recover(f" {code.lower().replace('-', ' ')} ", "a new password")
+        self.assertEqual(auth.session_user(token), "asha")
+        self.assertIsNone(auth.session_user(old_session))
+        self.assert_refused(401, auth.login, "asha", PASSWORD)
+        self.assertTrue(auth.login("asha", "a new password"))
+        self.assert_refused(400, auth.recover, code, "another password")
+        self.assertNotIn(auth.missing_recovery_code(), (None, code))
+
+    def test_recovery_needs_the_right_code(self):
+        self.assert_refused(400, auth.recover, "", PASSWORD)  # no account yet
+        auth.create_account("asha", PASSWORD)
+        self.assert_refused(400, auth.recover, "", "a new password")  # no code yet
+        auth.missing_recovery_code()
+        for _ in range(auth.MAX_FAILURES - 2):
+            self.assert_refused(400, auth.recover, "ABCD-ABCD-ABCD-ABCD-ABCD", "a new password")
+        self.assert_refused(429, auth.recover, "ABCD-ABCD-ABCD-ABCD-ABCD", "a new password")
+        self.assertTrue(auth.login("asha", PASSWORD))
+
+    def test_recovery_works_while_logins_are_paused(self):
+        auth.create_account("asha", PASSWORD)
+        code = auth.missing_recovery_code()
+        for _ in range(auth.MAX_FAILURES):
+            self.assert_refused(401, auth.login, "asha", "forgotten")
+        self.assert_refused(429, auth.login, "asha", "forgotten")
+        auth.recover(code, "a new password")
+        self.assertTrue(auth.login("asha", "a new password"))
+
+    def test_change_password_keeps_only_this_session(self):
+        this, other = auth.create_account("asha", PASSWORD), auth.login("asha", PASSWORD)
+        self.assert_refused(401, auth.change_password, "made-up", PASSWORD, "a new password")
+        self.assert_refused(403, auth.change_password, this, "wrong", "a new password")
+        self.assert_refused(400, auth.change_password, this, PASSWORD, "short")
+        self.assertTrue(auth.login("asha", PASSWORD))
+        auth.change_password(this, PASSWORD, "a new password")
+        self.assertEqual(auth.session_user(this), "asha")
+        self.assertIsNone(auth.session_user(other))
+        self.assert_refused(401, auth.login, "asha", PASSWORD)
+        self.assertTrue(auth.login("asha", "a new password"))
+
+    def test_guessing_the_current_password_is_slowed_down(self):
+        token = auth.create_account("asha", PASSWORD)
+        for _ in range(auth.MAX_FAILURES):
+            self.assert_refused(403, auth.change_password, token, "wrong", "a new password")
+        self.assert_refused(429, auth.change_password, token, PASSWORD, "a new password")
+
+    def test_a_new_recovery_code_replaces_the_old_one(self):
+        token = auth.create_account("asha", PASSWORD)
+        old = auth.missing_recovery_code()
+        self.assert_refused(401, auth.replace_recovery_code, "made-up", PASSWORD)
+        self.assert_refused(403, auth.replace_recovery_code, token, "wrong")
+        new = auth.replace_recovery_code(token, PASSWORD)
+        self.assert_refused(400, auth.recover, old, "a new password")
+        self.assertTrue(auth.recover(new, "a new password"))
+
+    def test_an_account_from_before_recovery_codes_is_upgraded(self):
+        token = auth.create_account("asha", PASSWORD)
+        with sqlite3.connect(auth.DATABASE) as conn:
+            conn.execute("ALTER TABLE account DROP COLUMN recovery_hash")
+        auth.init_auth_tables()
+        auth.init_auth_tables()
+        self.assertEqual(auth.session_user(token), "asha")
+        self.assertTrue(auth.login("asha", PASSWORD))
+        self.assertTrue(auth.recover(auth.missing_recovery_code(), "a new password"))
+
     def test_the_database_holds_no_usable_secrets(self):
         token = auth.create_account("asha", PASSWORD)
+        code = auth.missing_recovery_code()
         with sqlite3.connect(auth.DATABASE) as conn:
             dump = "\n".join(conn.iterdump())
         self.assertNotIn(PASSWORD, dump)
         self.assertNotIn(token, dump)
+        self.assertNotIn(code, dump)
+        self.assertNotIn(code.replace("-", ""), dump)
 
 
 if __name__ == "__main__":

@@ -24,14 +24,13 @@ class Tree(BaseModel):
     created_at: Optional[str] = None
 
 
-class Message(BaseModel):
-    id: Optional[int] = None
-    conversation_id: str
+class MessageCreate(BaseModel):
     role: str  # user, assistant, system
     content: str
     tokens: Optional[int] = None
     cost: Optional[float] = None
-    created_at: Optional[str] = None
+    metadata: Optional[Dict[str, Any]] = None  # citations and cache status of an answer
+    doc_id: Optional[int] = None  # the document the question was about
 
 
 class Conversation(BaseModel):

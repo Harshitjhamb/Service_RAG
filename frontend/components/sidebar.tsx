@@ -1,11 +1,22 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import toast from 'react-hot-toast'
 import { useAuth } from '@/components/auth/auth-gate'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { cn } from '@/lib/utils'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
+import { conversationsApi, type Conversation } from '@/lib/api'
+import { cn, parseUtc } from '@/lib/utils'
 import {
   MessageSquare,
   FileText,
@@ -14,39 +25,53 @@ import {
   Plus,
   ChevronLeft,
   ChevronRight,
-  Clock,
-  Star,
   LogOut,
+  Trash2,
 } from 'lucide-react'
-
-interface Conversation {
-  id: string
-  title: string
-  timestamp: Date
-  preview: string
-  documentId?: string
-}
 
 interface SidebarProps {
   currentView: 'chat' | 'documents'
   onViewChange: (view: 'chat' | 'documents') => void
-  selectedDocument: string | null
-  onDocumentSelect: (docId: string | null) => void
+  activeChat: number | null
+  chatsVersion: number
+  onOpenChat: (id: number | null) => void
   onSettingsClick: () => void
 }
 
 export function Sidebar({
   currentView,
   onViewChange,
-  selectedDocument,
-  onDocumentSelect,
+  activeChat,
+  chatsVersion,
+  onOpenChat,
   onSettingsClick,
 }: SidebarProps) {
   const { username, logout } = useAuth()
   const [isCollapsed, setIsCollapsed] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
-  // TODO: Load conversations from backend when chat service is implemented
-  const [conversations, setConversations] = useState<Conversation[]>([])
+  const [conversations, setConversations] = useState<Conversation[] | null>(null)
+  const [chatToDelete, setChatToDelete] = useState<Conversation | null>(null)
+
+  useEffect(() => {
+    let isCurrent = true
+    conversationsApi.getAll()
+      .then((loaded) => isCurrent && setConversations(loaded))
+      .catch((error) => isCurrent && toast.error(error.message))
+    return () => {
+      isCurrent = false
+    }
+  }, [chatsVersion])
+
+  const deleteChat = async (chat: Conversation) => {
+    try {
+      await conversationsApi.delete(chat.id)
+      setConversations((current) => current && current.filter((other) => other.id !== chat.id))
+      if (chat.id === activeChat) onOpenChat(null)
+      toast.success('Chat deleted')
+    } catch {
+      toast.error('Could not delete the chat')
+    }
+  }
 
   const groupConversationsByDate = (convos: Conversation[]) => {
     const today = new Date()
@@ -63,7 +88,7 @@ export function Sidebar({
     }
 
     convos.forEach((convo) => {
-      const convoDate = new Date(convo.timestamp)
+      const convoDate = parseUtc(convo.updated_at)
       if (convoDate.toDateString() === today.toDateString()) {
         groups['Today'].push(convo)
       } else if (convoDate.toDateString() === yesterday.toDateString()) {
@@ -78,7 +103,7 @@ export function Sidebar({
     return groups
   }
 
-  const filteredConversations = conversations.filter((convo) =>
+  const filteredConversations = (conversations ?? []).filter((convo) =>
     convo.title.toLowerCase().includes(searchQuery.toLowerCase())
   )
 
@@ -109,7 +134,7 @@ export function Sidebar({
       <div className="p-4">
         <Button
           className={cn('w-full justify-start', isCollapsed && 'justify-center')}
-          onClick={() => onViewChange('chat')}
+          onClick={() => onOpenChat(null)}
         >
           <Plus size={18} className={cn(!isCollapsed && 'mr-2')} />
           {!isCollapsed && 'New Chat'}
@@ -155,6 +180,11 @@ export function Sidebar({
 
       {/* Conversations List */}
       <div className="flex-1 overflow-y-auto scrollbar-thin px-4">
+        {!isCollapsed && conversations && filteredConversations.length === 0 && (
+          <p className="text-sm text-muted-foreground">
+            {searchQuery ? 'No chats found.' : 'Your chats will appear here.'}
+          </p>
+        )}
         {!isCollapsed ? (
           Object.entries(groupedConversations).map(([group, convos]) => {
             if (convos.length === 0) return null
@@ -165,24 +195,30 @@ export function Sidebar({
                 </h3>
                 <div className="space-y-1">
                   {convos.map((convo) => (
-                    <button
+                    <div
                       key={convo.id}
-                      className="w-full rounded-md px-2 py-2 text-left text-sm hover:bg-accent"
+                      className={cn(
+                        'group flex items-center rounded-md text-sm hover:bg-accent',
+                        convo.id === activeChat && 'bg-accent'
+                      )}
                     >
-                      <div className="flex items-center gap-2">
-                        {convo.documentId ? (
-                          <FileText size={14} className="text-muted-foreground" />
-                        ) : (
-                          <MessageSquare size={14} className="text-muted-foreground" />
-                        )}
-                        <span className="flex-1 truncate font-medium">
-                          {convo.title}
-                        </span>
-                      </div>
-                      <p className="mt-1 truncate text-xs text-muted-foreground">
-                        {convo.preview}
-                      </p>
-                    </button>
+                      <button
+                        className="flex min-w-0 flex-1 items-center gap-2 px-2 py-2 text-left"
+                        title={convo.title}
+                        aria-current={convo.id === activeChat}
+                        onClick={() => onOpenChat(convo.id)}
+                      >
+                        <MessageSquare size={14} className="shrink-0 text-muted-foreground" />
+                        <span className="truncate font-medium">{convo.title}</span>
+                      </button>
+                      <button
+                        className="shrink-0 p-2 text-muted-foreground opacity-0 hover:text-destructive focus-visible:opacity-100 group-hover:opacity-100"
+                        aria-label={`Delete chat: ${convo.title}`}
+                        onClick={() => setChatToDelete(convo)}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
                   ))}
                 </div>
               </div>
@@ -195,13 +231,12 @@ export function Sidebar({
                 key={convo.id}
                 variant="ghost"
                 size="icon"
-                className="w-full"
+                className={cn('w-full', convo.id === activeChat && 'bg-accent')}
+                title={convo.title}
+                aria-label={convo.title}
+                onClick={() => onOpenChat(convo.id)}
               >
-                {convo.documentId ? (
-                  <FileText size={18} />
-                ) : (
-                  <MessageSquare size={18} />
-                )}
+                <MessageSquare size={18} />
               </Button>
             ))}
           </div>
@@ -229,6 +264,26 @@ export function Sidebar({
           {!isCollapsed && <span className="truncate">Log out ({username})</span>}
         </Button>
       </div>
+
+      <AlertDialog open={!!chatToDelete} onOpenChange={(open) => !open && setChatToDelete(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete this chat?</AlertDialogTitle>
+            <AlertDialogDescription>
+              &quot;{chatToDelete?.title}&quot; and its answers will be deleted. This action cannot be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => chatToDelete && deleteChat(chatToDelete)}
+              className="bg-red-500 hover:bg-red-600 focus:ring-red-500"
+            >
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </aside>
   )
 }

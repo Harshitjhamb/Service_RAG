@@ -12,6 +12,7 @@ import unittest
 from unittest import mock
 
 from fastapi.testclient import TestClient
+import h11
 import httpx
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -24,6 +25,14 @@ from routers import auth as auth_routes  # noqa: E402
 
 OWNER = {"username": "asha", "password": "correct horse"}
 SITE = {"Origin": "http://localhost:3000"}
+
+
+class StrictTransport(httpx.ASGITransport):
+    """Refuses what a real connection refuses, such as the header "Authorization: Bearer " without a token"""
+
+    async def handle_async_request(self, request):
+        h11.Request(method=request.method, target=request.url.raw_path, headers=request.headers.raw)
+        return await super().handle_async_request(request)
 
 
 def load_settings_service():
@@ -44,8 +53,8 @@ class GatewayAuthTests(unittest.TestCase):
         settings = load_settings_service()
         import auth
         auth.init_auth_tables()
-        auth.throttle = auth.LoginThrottle()
-        self.use_settings(httpx.ASGITransport(app=settings.app))
+        auth.throttle, auth.recovery_throttle = auth.LoginThrottle(), auth.LoginThrottle()
+        self.use_settings(StrictTransport(app=settings.app))
         self.browser = TestClient(main.app, headers=SITE)
 
     def use_settings(self, transport):
@@ -70,7 +79,7 @@ class GatewayAuthTests(unittest.TestCase):
     def test_sign_up_login_and_logout(self):
         self.assertEqual(self.browser.get("/api/auth/status").json(), {"setup_needed": True, "username": None})
         created = self.browser.post("/api/auth/setup", json=OWNER)
-        self.assertEqual(created.json(), {"username": "asha"})  # the token is only in the cookie
+        self.assertEqual(set(created.json()), {"username", "recovery_code"})  # the token is only in the cookie
         cookie = created.headers["set-cookie"].lower()
         self.assertIn("httponly", cookie)
         self.assertIn("samesite=strict", cookie)
@@ -96,6 +105,37 @@ class GatewayAuthTests(unittest.TestCase):
         for _ in range(4):
             other.post("/api/auth/login", json={**OWNER, "password": "wrong"})
         self.assertEqual(other.post("/api/auth/login", json=OWNER).status_code, 429)
+
+    def test_forgotten_password(self):
+        code = self.browser.post("/api/auth/setup", json=OWNER).json()["recovery_code"]
+        other = TestClient(main.app, headers=SITE)
+        wrong = other.post("/api/auth/recover", json={"code": "WRONG", "password": "a new password"})
+        self.assertEqual((wrong.status_code, wrong.json()["detail"]), (400, "That recovery code is not right."))
+        self.assertNotIn("set-cookie", wrong.headers)
+        reply = other.post("/api/auth/recover", json={"code": code, "password": "a new password"})
+        self.assertEqual((reply.status_code, reply.json()["username"]), (200, "asha"))
+        self.assertNotIn(reply.json()["recovery_code"], (None, code))
+        self.assertEqual(other.get("/api/chat/info").status_code, 200)
+        self.assertEqual(self.browser.get("/api/chat/info").status_code, 401)  # logged out everywhere else
+        again = other.post("/api/auth/login", json={**OWNER, "password": "a new password"})
+        self.assertEqual((again.status_code, again.json()["recovery_code"]), (200, None))
+
+    def test_account_changes_need_a_login_and_the_password(self):
+        change = {"current_password": OWNER["password"], "new_password": "a new password"}
+        confirm = {"password": OWNER["password"]}
+        old_code = self.browser.post("/api/auth/setup", json=OWNER).json()["recovery_code"]
+        stranger = TestClient(main.app, headers=SITE)
+        for path, body in (("change-password", change), ("recovery-code", confirm)):
+            self.assertEqual(stranger.post(f"/api/auth/{path}", json=body).status_code, 401)
+        wrong = self.browser.post("/api/auth/change-password", json={**change, "current_password": "wrong"})
+        self.assertEqual((wrong.status_code, wrong.json()["detail"]), (403, "The current password is wrong."))
+        self.assertEqual(self.browser.post("/api/auth/recovery-code", json={"password": "wrong"}).status_code, 403)
+
+        new_code = self.browser.post("/api/auth/recovery-code", json=confirm).json()["recovery_code"]
+        self.assertNotIn(new_code, (None, old_code))
+        self.assertEqual(self.browser.post("/api/auth/change-password", json=change).status_code, 200)
+        self.assertEqual(self.browser.get("/api/chat/info").status_code, 200)  # still logged in here
+        self.assertEqual(stranger.post("/api/auth/login", json=OWNER).status_code, 401)
 
     def test_made_up_cookies_are_refused(self):
         forged = TestClient(main.app, cookies={dependencies.SESSION_COOKIE: "made-up"})

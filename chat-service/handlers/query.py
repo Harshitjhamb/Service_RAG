@@ -2,11 +2,25 @@
 import logging
 import httpx
 import asyncio
-import json
 from config import QUERY_SERVICE, STORAGE_SERVICE
 from session import is_logged_in
 
 logger = logging.getLogger(__name__)
+
+
+async def save_message(conversation_id, **message):
+    """Add a message to the chat history. Returns its id, or None if that failed."""
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.post(
+                f"{STORAGE_SERVICE}/conversations/{conversation_id}/messages", json=message
+            )
+            response.raise_for_status()
+            return response.json()["id"]
+    except httpx.HTTPError as e:
+        logger.error(f"Failed to save a message in conversation {conversation_id}: {e}")
+        return None
+
 
 async def handle_query(sio, sid, data):
     """
@@ -49,6 +63,10 @@ async def handle_query(sio, sid, data):
             }, to=sid)
             return
 
+        await save_message(
+            conversation_id, role="user", content=data["question"], doc_id=data["document_id"]
+        )
+
         # Emit query started
         await sio.emit('query:started', {
             'question': data["question"],
@@ -69,6 +87,18 @@ async def handle_query(sio, sid, data):
 
             if response.status_code == 200:
                 result = response.json()
+                answer_text = result["answer"]
+
+                # Save before streaming, so closing the page does not lose the answer
+                metadata = {
+                    'citations': result.get("citations", []),
+                    'cached': result.get("cached", False),
+                    'relevant_nodes': result.get("relevant_nodes", [])
+                }
+                message_id = await save_message(
+                    conversation_id, role="assistant", content=answer_text,
+                    tokens=result["tokens_used"], cost=result["cost"], metadata=metadata
+                )
 
                 # Stream thinking process character by character
                 if result.get("thinking"):
@@ -90,7 +120,6 @@ async def handle_query(sio, sid, data):
                     await asyncio.sleep(0.3)  # Brief pause before answer
 
                 # Stream answer character by character
-                answer_text = result["answer"]
                 for i in range(0, len(answer_text), 3):  # Stream 3 chars at a time
                     chunk = answer_text[i:i+3]
                     await sio.emit('query:answer_stream', {
@@ -101,45 +130,14 @@ async def handle_query(sio, sid, data):
 
                 # Emit completion with metadata
                 await sio.emit('query:answer_complete', {
+                    **metadata,
+                    'message_id': message_id,  # None if it could not be saved
+                    'answer': answer_text,
                     'question': result["question"],
-                    'citations': result.get("citations", []),
                     'tokens_used': result["tokens_used"],
                     'cost': result["cost"],
-                    'cached': result.get("cached", False),
-                    'relevant_nodes': result.get("relevant_nodes", []),
                     'conversation_id': conversation_id
                 }, to=sid)
-
-                # Save message to storage
-                try:
-                    # Save user message
-                    await client.post(
-                        f"{STORAGE_SERVICE}/conversations/{conversation_id}/messages",
-                        json={
-                            "role": "user",
-                            "content": data["question"],
-                            "tokens": 0,  # Will be calculated in storage service
-                            "cost": 0.0
-                        }
-                    )
-
-                    # Save assistant message
-                    await client.post(
-                        f"{STORAGE_SERVICE}/conversations/{conversation_id}/messages",
-                        json={
-                            "role": "assistant",
-                            "content": result["answer"],
-                            "tokens": result["tokens_used"],
-                            "cost": result["cost"],
-                            "metadata": json.dumps({
-                                "citations": result.get("citations", []),
-                                "cached": result.get("cached", False),
-                                "relevant_nodes": result.get("relevant_nodes", [])
-                            })
-                        }
-                    )
-                except Exception as e:
-                    logger.warning(f"Failed to save messages: {e}")
 
                 # Emit completion
                 await sio.emit('query:completed', {

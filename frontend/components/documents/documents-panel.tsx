@@ -53,7 +53,7 @@ interface Document {
 interface DocumentsPanelProps {
   selectedDocument: string | null
   onDocumentSelect: (docId: string) => void
-  onStartChat: () => void
+  onStartChat: (docId: string) => void
 }
 
 export function DocumentsPanel({
@@ -427,7 +427,7 @@ export function DocumentsPanel({
                           className="flex-1"
                           onClick={(e) => {
                             e.stopPropagation()
-                            onStartChat()
+                            onStartChat(String(doc.id))
                           }}
                         >
                           <Play size={14} className="mr-1" />
@@ -516,7 +516,7 @@ export function DocumentsPanel({
                         size="sm"
                         onClick={(e) => {
                           e.stopPropagation()
-                          onStartChat()
+                          onStartChat(String(doc.id))
                         }}
                       >
                         <Play size={14} className="mr-1" />

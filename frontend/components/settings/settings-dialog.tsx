@@ -35,10 +35,12 @@ import {
   DollarSign,
   AlertCircle,
   Info,
+  User,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { maskAPIKey } from '@/lib/utils'
 import { settingsApi } from '@/lib/api'
+import { AccountSettings } from './account-settings'
 
 interface SettingsDialogProps {
   open: boolean
@@ -208,7 +210,7 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
         </DialogHeader>
 
         <Tabs defaultValue="api-keys" className="w-full">
-          <TabsList className="grid w-full grid-cols-6">
+          <TabsList className="grid w-full grid-cols-7">
             <TabsTrigger value="api-keys" className="text-xs">
               <Key className="mr-1 h-3 w-3" />
               API Keys
@@ -233,7 +235,16 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
               <DollarSign className="mr-1 h-3 w-3" />
               Usage
             </TabsTrigger>
+            <TabsTrigger value="account" className="text-xs">
+              <User className="mr-1 h-3 w-3" />
+              Account
+            </TabsTrigger>
           </TabsList>
+
+          {/* Account Tab */}
+          <TabsContent value="account" className="space-y-4">
+            <AccountSettings />
+          </TabsContent>
 
           {/* API Keys Tab */}
           <TabsContent value="api-keys" className="space-y-4">

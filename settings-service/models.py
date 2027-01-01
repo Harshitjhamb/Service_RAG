@@ -9,6 +9,17 @@ class Credentials(BaseModel):
     username: str
     password: str
 
+class Recovery(BaseModel):
+    code: str
+    password: str
+
+class PasswordChange(BaseModel):
+    current_password: str
+    new_password: str
+
+class PasswordConfirmation(BaseModel):
+    password: str
+
 class TreeSettings(BaseModel):
     toc_check_page_num: int = Field(default=20, ge=5, le=50)
     max_page_num_each_node: int = Field(default=10, ge=1, le=50)

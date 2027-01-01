@@ -10,6 +10,15 @@ export default function Home() {
   const [currentView, setCurrentView] = useState<'chat' | 'documents'>('chat')
   const [selectedDocument, setSelectedDocument] = useState<string | null>(null)
   const [isSettingsOpen, setIsSettingsOpen] = useState(false)
+  const [activeChat, setActiveChat] = useState<number | null>(null) // null is a new, unsaved chat
+  const [chatKey, setChatKey] = useState(0) // a new key gives the chat screen a fresh start
+  const [chatsVersion, setChatsVersion] = useState(0) // a new number reloads the chat list
+
+  const openChat = (id: number | null) => {
+    setActiveChat(id)
+    setChatKey((key) => key + 1)
+    setCurrentView('chat')
+  }
 
   return (
     <div className="flex h-screen bg-background">
@@ -17,8 +26,9 @@ export default function Home() {
       <Sidebar
         currentView={currentView}
         onViewChange={setCurrentView}
-        selectedDocument={selectedDocument}
-        onDocumentSelect={setSelectedDocument}
+        activeChat={activeChat}
+        chatsVersion={chatsVersion}
+        onOpenChat={openChat}
         onSettingsClick={() => setIsSettingsOpen(true)}
       />
 
@@ -26,14 +36,21 @@ export default function Home() {
       <main className="flex-1 overflow-hidden">
         {currentView === 'chat' ? (
           <ChatInterface
+            key={chatKey}
+            conversationId={activeChat}
             selectedDocument={selectedDocument}
+            onConversationCreated={setActiveChat}
+            onQuestionSaved={() => setChatsVersion((version) => version + 1)}
             onNavigateToDocuments={() => setCurrentView('documents')}
           />
         ) : (
           <DocumentsPanel
             selectedDocument={selectedDocument}
             onDocumentSelect={setSelectedDocument}
-            onStartChat={() => setCurrentView('chat')}
+            onStartChat={(docId) => {
+              setSelectedDocument(docId)
+              openChat(null)
+            }}
           />
         )}
       </main>
