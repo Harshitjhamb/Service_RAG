@@ -151,6 +151,26 @@ export const documentsApi = {
 }
 
 // ============================================================================
+// Google Drive API
+// ============================================================================
+
+/** From the Google Cloud project. Google accepts both only from this site. */
+export interface DriveConfig {
+  client_id: string
+  api_key: string
+}
+
+export const driveApi = {
+  /**
+   * Get what Google's file picker needs, or null if it is not set up
+   */
+  getConfig: async (): Promise<DriveConfig | null> => {
+    const response = await api.get<DriveConfig | null>('/api/drive/config')
+    return response.data
+  },
+}
+
+// ============================================================================
 // Tree API
 // ============================================================================
 

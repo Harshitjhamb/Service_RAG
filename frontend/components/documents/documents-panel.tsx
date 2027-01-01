@@ -6,24 +6,24 @@ import {
   LayoutGrid,
   List,
   Loader2,
-  Plus,
   RefreshCw,
   Search,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
-import { BookFan } from '@/components/book-cover'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Input } from '@/components/ui/input'
-import { Progress } from '@/components/ui/progress'
 import { useOutline } from '@/hooks/use-outline'
-import { documentsApi, treeApi, type Document } from '@/lib/api'
+import { documentsApi, driveApi, treeApi, type Document, type DriveConfig } from '@/lib/api'
+import { loadPicker, pickPdfs, type DrivePdf } from '@/lib/google-drive'
 import { cn, withoutPdf } from '@/lib/utils'
 import { useWebSocket, type TreeEvent } from '@/lib/websocket'
+import { AddTile, EmptyLibrary, UploadTile, type UploadProgress } from './add-documents'
 import { ContentsSheet } from './contents-sheet'
 import { DocumentItem } from './document-item'
 
 const MAX_UPLOAD_MB = 100 // also enforced by the Caddyfile
+const MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024
 
 const VIEW_MODES = [
   { mode: 'grid', label: 'Grid view', Icon: LayoutGrid },
@@ -31,8 +31,8 @@ const VIEW_MODES = [
 ] as const
 
 interface Upload {
-  file: File
-  percent?: number // once it is being sent
+  source: File | DrivePdf
+  progress?: UploadProgress
 }
 
 /** A copy that leaves out one document */
@@ -57,6 +57,7 @@ export function DocumentsPanel({ onStartChat }: DocumentsPanelProps) {
   const [contentsOf, setContentsOf] = useState<Document | null>(null)
   const [isContentsOpen, setIsContentsOpen] = useState(false)
   const outline = useOutline(contentsOf?.id ?? null)
+  const [drive, setDrive] = useState<DriveConfig | null>(null) // null when it is not set up
   const { on, off } = useWebSocket()
 
   const loadDocuments = useCallback(async () => {
@@ -74,6 +75,15 @@ export function DocumentsPanel({ onStartChat }: DocumentsPanelProps) {
   useEffect(() => {
     loadDocuments()
   }, [loadDocuments])
+
+  useEffect(() => {
+    driveApi.getConfig()
+      .then((config) => {
+        setDrive(config)
+        return config && loadPicker()
+      })
+      .catch((error) => console.error('Google Drive is not available:', error))
+  }, [])
 
   // The same news can come as the reply to the request and as a live update. The ID keeps it to one message.
   const showReady = (docId: number) => {
@@ -117,21 +127,40 @@ export function DocumentsPanel({ onStartChat }: DocumentsPanelProps) {
     }
   }
 
-  const upload = async (files: File[]) => {
-    setUploads((current) => [...current, ...files.map((file) => ({ file }))])
-    for (const file of files) {
-      const showProgress = (percent: number) => {
-        setUploads((current) => current.map((other) => (other.file === file ? { file, percent } : other)))
+  const upload = async (sources: Upload['source'][]) => {
+    setUploads((current) => [...current, ...sources.map((source) => ({ source }))])
+    for (const source of sources) {
+      const show = (step: UploadProgress['step']) => (percent: number) => {
+        setUploads((current) => current.map((other) => (
+          other.source === source ? { source, progress: { step, percent } } : other
+        )))
       }
-      showProgress(0)
       try {
-        await documentsApi.upload(file, showProgress)
+        let file = source
+        if ('download' in file) {
+          show('download')(0)
+          file = await file.download(show('download'))
+        }
+        show('upload')(0)
+        await documentsApi.upload(file, show('upload'))
         await loadDocuments()
       } catch (error: any) {
         console.error('Error uploading file:', error)
-        toast.error(`${file.name} was not uploaded. ${error.message}`)
+        toast.error(`${source.name} was not uploaded. ${error.message}`)
       }
-      setUploads((current) => current.filter((other) => other.file !== file))
+      setUploads((current) => current.filter((other) => other.source !== source))
+    }
+  }
+
+  const refuse = (name: string) => toast.error(`${name} was not uploaded. Choose a PDF of up to ${MAX_UPLOAD_MB} MB.`)
+
+  const chooseFromDrive = async (config: DriveConfig) => {
+    try {
+      const chosen = await pickPdfs(config)
+      chosen.filter(({ size }) => size > MAX_UPLOAD_BYTES).forEach(({ name }) => refuse(name))
+      await upload(chosen.filter(({ size }) => size <= MAX_UPLOAD_BYTES))
+    } catch (error: any) {
+      toast.error(error.message)
     }
   }
 
@@ -148,15 +177,14 @@ export function DocumentsPanel({ onStartChat }: DocumentsPanelProps) {
 
   const { getRootProps, getInputProps, isDragActive, open: chooseFiles } = useDropzone({
     onDropAccepted: upload,
-    onDropRejected: (rejected) => rejected.forEach(({ file }) => (
-      toast.error(`${file.name} was not uploaded. Choose a PDF of up to ${MAX_UPLOAD_MB} MB.`)
-    )),
-    maxSize: MAX_UPLOAD_MB * 1024 * 1024,
+    onDropRejected: (rejected) => rejected.forEach(({ file }) => refuse(file.name)),
+    maxSize: MAX_UPLOAD_BYTES,
     accept: { 'application/pdf': ['.pdf'] },
     noClick: true,
     noKeyboard: true,
   })
 
+  const adding = { onChooseFiles: chooseFiles, onChooseFromDrive: drive ? () => chooseFromDrive(drive) : undefined }
   const isList = viewMode === 'list'
   const isEmpty = !isLoading && documents.length === 0 && uploads.length === 0
   const found = documents.filter((doc) => doc.filename.toLowerCase().includes(searchQuery.toLowerCase()))
@@ -200,7 +228,7 @@ export function DocumentsPanel({ onStartChat }: DocumentsPanelProps) {
       </header>
 
       <div className="flex-1 overflow-y-auto scrollbar-thin">
-        {isEmpty ? <EmptyLibrary onChooseFiles={chooseFiles} /> : (
+        {isEmpty ? <EmptyLibrary maxUploadMb={MAX_UPLOAD_MB} {...adding} /> : (
           <div className="mx-auto max-w-6xl px-4 py-6 md:px-6">
             {documents.length > 0 && (
               <div className="relative mb-8 max-w-sm">
@@ -224,21 +252,10 @@ export function DocumentsPanel({ onStartChat }: DocumentsPanelProps) {
 
             <ul className={cn(isList ? 'space-y-2' : 'grid gap-x-4 gap-y-8 max-sm:grid-cols-2 sm:gap-x-7 sm:gap-y-10 sm:[grid-template-columns:repeat(auto-fill,minmax(10.5rem,1fr))]')}>
               {!searchQuery && !(isLoading && documents.length === 0) && (
-                <li>
-                  <button
-                    className={cn(
-                      'flex w-full items-center justify-center gap-2 rounded-md border-2 border-dashed border-input text-sm font-medium text-muted-foreground transition-colors hover:border-primary hover:bg-primary/5 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                      isList ? 'h-14' : 'aspect-[3/4] flex-col',
-                    )}
-                    onClick={chooseFiles}
-                  >
-                    <Plus size={isList ? 18 : 24} />
-                    Add PDFs
-                  </button>
-                </li>
+                <AddTile isList={isList} {...adding} />
               )}
-              {!searchQuery && uploads.map(({ file, percent }, index) => (
-                <UploadTile key={`${file.name}-${index}`} name={file.name} percent={percent} isList={isList} />
+              {!searchQuery && uploads.map(({ source, progress }, index) => (
+                <UploadTile key={`${source.name}-${index}`} name={source.name} progress={progress} isList={isList} />
               ))}
               {found.map((doc) => (
                 <DocumentItem
@@ -287,41 +304,5 @@ export function DocumentsPanel({ onStartChat }: DocumentsPanelProps) {
         />
       )}
     </div>
-  )
-}
-
-/** What the page shows before the first upload */
-function EmptyLibrary({ onChooseFiles }: { onChooseFiles: () => void }) {
-  return (
-    <div className="mx-auto flex min-h-full max-w-md flex-col items-center justify-center px-4 py-10 text-center">
-      <BookFan />
-      <h2 className="mt-6 font-serif text-3xl font-semibold leading-tight tracking-tight">Upload your first document</h2>
-      <p className="mt-2 text-muted-foreground">
-        Drop a PDF anywhere on this page, or choose one. Each file can be up to {MAX_UPLOAD_MB} MB.
-      </p>
-      <Button className="mt-6" onClick={onChooseFiles}>
-        <Plus size={16} className="mr-2" />
-        Choose PDFs
-      </Button>
-    </div>
-  )
-}
-
-/** A file on its way to the library */
-function UploadTile({ name, percent, isList }: { name: string; percent?: number; isList: boolean }) {
-  const label = percent === undefined ? 'Waiting' : percent < 100 ? `Uploading, ${percent}%` : 'Saving'
-  return (
-    <li
-      className={cn(
-        'flex flex-col justify-end gap-2 rounded-md border-2 border-dashed border-input p-4',
-        isList ? 'min-h-14' : 'aspect-[3/4]',
-      )}
-    >
-      <p className={cn('break-words font-serif font-semibold leading-snug', isList ? 'truncate' : 'mb-auto line-clamp-5')} title={name}>
-        {withoutPdf(name)}
-      </p>
-      <p role="status" className="text-xs text-muted-foreground">{label}</p>
-      <Progress value={percent ?? 0} className="h-1" aria-label={`Upload of ${name}`} />
-    </li>
   )
 }

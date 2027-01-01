@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import { Brand } from '@/components/brand'
+import { TextPageLinks } from '@/components/text-page'
 import { ThemeToggle } from '@/components/theme-toggle'
 import { Button } from '@/components/ui/button'
 import { WelcomePanel } from '@/components/auth/welcome-panel'
@@ -217,6 +218,7 @@ function AuthCard({ title, description, children }: AuthCardProps) {
           {description && <p className="mt-2 text-sm text-muted-foreground">{description}</p>}
           <div className="mt-7">{children}</div>
         </div>
+        <div className="absolute inset-x-0 bottom-5"><TextPageLinks /></div>
       </div>
     </div>
   )

@@ -12,6 +12,7 @@ import hashlib
 import asyncio
 from collections import Counter, OrderedDict
 
+import budget
 from retrieval import TreeIndex
 
 # Configure logging
@@ -43,6 +44,7 @@ MAX_BACKTRACKS = int(os.getenv("MAX_BACKTRACKS", "2"))  # 0 disables backtrackin
 class QueryRequest(BaseModel):
     question: str
     document_id: int
+    user_id: int
     use_cache: bool = True
     include_citations: bool = True
 
@@ -93,49 +95,29 @@ def count_tokens(text: str, model: str = "gpt-4o-2024-11-20") -> int:
         logger.warning(f"Token counting failed: {e}, using estimate")
         return len(text) // 4
 
-def calculate_cost(tokens: Counter, model: str) -> float:
-    """Calculate cost from input and output tokens (prices per million tokens)"""
-    costs = {
-        "gpt-4o": {"input": 2.50, "output": 10.00},
-        "gpt5": {"input": 1.25, "output": 10.00},
-        "gpt5-mini": {"input": 0.25, "output": 2.00},
-        "gpt5-nano": {"input": 0.05, "output": 0.40},
-    }
-
-    base_model = model if model in costs else "gpt-4o"
-
-    cost = sum(tokens[kind] / 1_000_000 * price for kind, price in costs[base_model].items())
-
-    return round(cost, 6)
-
 def generate_cache_key(*parts: Any) -> str:
     """Generate cache key from everything that affects the answer"""
     return hashlib.md5(json.dumps(parts).encode()).hexdigest()
 
 async def call_llm(prompt: str, api_key: str, model: str, temperature: float = 0.3, max_tokens: int = 3000) -> tuple[str, Counter]:
     """Call OpenAI LLM and return response with its input and output token counts"""
-    try:
-        client = AsyncOpenAI(api_key=api_key)
-        response = await client.chat.completions.create(
-            model=model,
-            messages=[
-                {"role": "system", "content": "You are a helpful assistant."},
-                {"role": "user", "content": prompt}
-            ],
-            temperature=temperature,
-            max_tokens=max_tokens,
-        )
-
-        content = response.choices[0].message.content.strip()
-        tokens = Counter(
-            input=response.usage.prompt_tokens,
-            output=response.usage.completion_tokens
-        )
-
-        return content, tokens
-    except Exception as e:
-        logger.error(f"LLM call failed: {e}")
-        raise HTTPException(status_code=500, detail=f"LLM call failed: {str(e)}")
+    async with budget.paid_call(prompt, model) as tokens:
+        try:
+            client = AsyncOpenAI(api_key=api_key)
+            response = await client.chat.completions.create(
+                model=model,
+                messages=[
+                    {"role": "system", "content": "You are a helpful assistant."},
+                    {"role": "user", "content": prompt}
+                ],
+                temperature=temperature,
+                max_tokens=max_tokens,
+            )
+            tokens.update(input=response.usage.prompt_tokens, output=response.usage.completion_tokens)
+            return response.choices[0].message.content.strip(), tokens
+        except Exception as e:
+            logger.error(f"LLM call failed: {e}")
+            raise HTTPException(status_code=500, detail=f"LLM call failed: {str(e)}")
 
 async def get_api_key() -> str:
     """Get OpenAI API key from Settings Service"""
@@ -532,6 +514,8 @@ async def query_document(request: QueryRequest):
                 return QueryResponse(**{**cached_result, "cached": True, "tokens_used": 0, "cost": 0.0})
 
         api_key = await get_api_key()
+        budget.user_id.set(request.user_id)
+        await budget.report("question")
         index = await get_tree_index(tree_data)
 
         # Stage 1: Tree search with keyword hints
@@ -559,7 +543,7 @@ async def query_document(request: QueryRequest):
         # Calculate total tokens and cost
         tokens = tokens_stage1 + tokens_stage2
         total_tokens = tokens.total()
-        cost = calculate_cost(tokens, model)
+        cost = budget.calculate_cost(tokens, model)
 
         # Prepare response
         result = QueryResponse(

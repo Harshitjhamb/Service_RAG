@@ -7,10 +7,13 @@ import sys
 import unittest
 from unittest import mock
 
+from fastapi import HTTPException
+import httpx
 import pymupdf
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+import budget  # noqa: E402
 import page_index  # noqa: E402
 import tree_builder  # noqa: E402
 import utils  # noqa: E402
@@ -207,6 +210,32 @@ class TierTests(unittest.TestCase):
                 "Your job is to detect": "Error",  # what ChatGPT_API_async returns after retries
                 "Extract hierarchical": "Error",
             })
+
+    def test_the_daily_budget_stops_the_llm(self):
+        spent, calls = [], 0
+
+        async def report(event, cost):
+            spent.append((event, round(cost, 4)))
+            if event == "start" and len(spent) > 2:
+                raise HTTPException(status_code=429, detail="No budget left.")
+
+        def openai(request):
+            nonlocal calls
+            calls += 1
+            return httpx.Response(200, json={"choices": [{"message": {"content": "no"}}],
+                                             "usage": {"prompt_tokens": 2000, "completion_tokens": 100}})
+
+        async def two_calls():
+            self.assertEqual(await utils.ChatGPT_API_async("gpt-4o", "x" * 4000, "sk-test"), "no")
+            await utils.ChatGPT_API_async("gpt-4o", "x", "sk-test")
+
+        client = httpx.AsyncClient
+        with mock.patch.object(budget, "report", report), \
+                mock.patch.object(httpx, "AsyncClient", lambda **kw: client(transport=httpx.MockTransport(openai), **kw)), \
+                self.assertRaisesRegex(HTTPException, "No budget left"):
+            asyncio.run(two_calls())
+        self.assertEqual(calls, 1)
+        self.assertEqual(spent[:2], [("start", 0.0025), ("finish", 0.0035)])  # 0.6 cents in total
 
     def test_deterministic_tiers_never_call_openai(self):
         with mock.patch.object(utils, "ChatGPT_API_async", side_effect=AssertionError("LLM called")), \

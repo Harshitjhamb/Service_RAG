@@ -12,6 +12,7 @@ import logging
 import os
 import tempfile
 
+import budget
 from tree_builder import TreeBuildError, build_tree
 
 # Setup logging
@@ -100,6 +101,7 @@ async def generate_tree(request: TreeGenerationRequest):
             if doc_response.status_code != 200:
                 raise HTTPException(status_code=404, detail="Document not found")
             doc_info = doc_response.json()
+        budget.user_id.set(doc_info["owner_id"])
 
         logger.info(f"Document info: {doc_info['filename']}")
 

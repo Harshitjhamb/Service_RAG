@@ -363,10 +363,8 @@ export function ChatInterface({
         {isNewChat && selectedDoc && (
           <NewChat
             document={selectedDoc}
-            sections={outline.sections}
             canAsk={canAsk}
             onAsk={ask}
-            onOpenContents={openContents}
           />
         )}
         {!isNewChat && (

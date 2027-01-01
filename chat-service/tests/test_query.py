@@ -60,6 +60,9 @@ class QueryTests(unittest.IsolatedAsyncioTestCase):
                                   "metadata": {"citations": [{"node_id": "0001"}], "cached": False,
                                                "relevant_nodes": ["0001"]}})
 
+    async def test_the_question_counts_for_the_user_who_asks(self):
+        self.assertEqual(dict(await self.ask())["asked"]["user_id"], 1)
+
     async def test_the_answer_is_saved_before_it_is_streamed(self):
         events = [event for event, _ in await self.ask()]
         self.assertEqual(events[:4], ["saved", "query:started", "asked", "saved"])

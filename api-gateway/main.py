@@ -17,7 +17,7 @@ from dependencies import ALLOWED_ORIGINS, auth_client, service_registry, service
 from middleware import AuthMiddleware, RequestLoggingMiddleware, ErrorHandlingMiddleware
 
 # Import routers
-from routers import auth, health, documents, trees, queries, chat, settings, conversations, cache
+from routers import auth, health, documents, drive, trees, queries, chat, settings, conversations, cache
 
 # Configure logging
 logging.basicConfig(
@@ -34,8 +34,9 @@ async def lifespan(app: FastAPI):
     logger.info("Starting API Gateway")
 
     service_registry.register("documents", service_url("document", 8001), max_retries=3, timeout=60.0)
-    service_registry.register("trees", service_url("tree", 8002), max_retries=3, timeout=300.0)
-    service_registry.register("queries", service_url("query", 8003), max_retries=3, timeout=120.0)
+    # These two can call OpenAI, and trying again would cost again
+    service_registry.register("trees", service_url("tree", 8002), max_retries=0, timeout=300.0)
+    service_registry.register("queries", service_url("query", 8003), max_retries=0, timeout=120.0)
     service_registry.register("chat", service_url("chat", 8004), max_retries=2, timeout=180.0)
     service_registry.register("storage", service_url("storage", 8005), max_retries=3, timeout=30.0)
     service_registry.register("cache", service_url("cache", 8006), max_retries=2, timeout=10.0)
@@ -95,6 +96,7 @@ async def root():
 app.include_router(auth.router)
 app.include_router(health.router)
 app.include_router(documents.router)
+app.include_router(drive.router)
 app.include_router(trees.router)
 app.include_router(queries.router)
 app.include_router(chat.router)

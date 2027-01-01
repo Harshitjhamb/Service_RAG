@@ -6,7 +6,7 @@
 		Strict-Transport-Security "max-age=31536000"
 		X-Content-Type-Options nosniff
 		X-Frame-Options DENY
-		Referrer-Policy no-referrer
+		Referrer-Policy strict-origin-when-cross-origin # Google Drive checks which site is asking
 		-Server
 	}
 	request_body {
@@ -23,6 +23,7 @@
 	}
 	handle {
 		root /srv
+		try_files {path} {path}.html # /privacy is privacy.html
 		file_server
 		# These files get a new name whenever they change. Everything else is checked for updates.
 		@hashed path /_next/static/*

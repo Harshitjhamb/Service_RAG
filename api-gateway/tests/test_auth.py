@@ -4,6 +4,7 @@ Uses the real settings and storage services from this repository, so the service
 """
 
 import importlib
+import json
 import os
 import re
 import sys
@@ -262,6 +263,13 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(self.forwarded, [])
         self.assertEqual(self.asha.get("/api/settings/model").status_code, 200)
 
+    def test_drive_is_offered_only_when_it_is_set_up(self):
+        self.sign_up(self.asha, "asha")
+        self.assertIsNone(self.asha.get("/api/drive/config").json())
+        with mock.patch.multiple("routers.drive", CLIENT_ID="12-ab.apps.googleusercontent.com", API_KEY="key"):
+            self.assertEqual(self.asha.get("/api/drive/config").json(),
+                             {"client_id": "12-ab.apps.googleusercontent.com", "api_key": "key"})
+
     def test_outlines_come_without_text(self):
         self.sign_up(self.asha, "asha")
         doc = self.storage("/documents", owner_id=1, filename="resume.pdf", file_path="x", size=1)
@@ -276,6 +284,27 @@ class GatewayTests(unittest.TestCase):
         main.service_registry.get("trees").async_client = httpx.AsyncClient(transport=scanned, base_url="http://trees")
         reply = self.asha.post(f"/api/trees/generate/{doc}")
         self.assertEqual((reply.status_code, reply.json()["detail"]), (422, "This PDF has no text layer."))
+
+    def test_a_daily_limit_says_so_and_is_asked_only_once(self):
+        self.sign_up(self.asha, "asha")
+        doc, asked = self.storage("/documents", owner_id=1, filename="a.pdf", file_path="x", size=1), []
+
+        def refuse(request):
+            asked.append(json.loads(request.content))
+            return httpx.Response(429, json={"detail": "Limit reached."})
+
+        main.service_registry.get("queries").async_client = httpx.AsyncClient(
+            transport=httpx.MockTransport(refuse), base_url="http://queries")
+        # An account cannot ask in the name of another one
+        reply = self.asha.post("/api/query", json={"question": "Why?", "document_id": doc, "user_id": 2})
+        self.assertEqual((reply.status_code, reply.json()["detail"]), (429, "Limit reached."))
+        self.assertEqual([body["user_id"] for body in asked], [1])
+
+    def test_paid_requests_are_never_repeated(self):
+        with TestClient(main.app):
+            for name in ("trees", "queries"):
+                transport = main.service_registry.get(name).async_client._transport
+                self.assertEqual(transport.retry.total, 0, name)
 
     def test_asking_for_missing_items_does_not_cut_off_everyone(self):
         self.sign_up(self.asha, "asha")

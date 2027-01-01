@@ -35,7 +35,7 @@ class ServiceClient:
         retry = Retry(
             total=max_retries,
             backoff_factor=backoff_factor,
-            status_forcelist=[408, 429, 500, 502, 503, 504],
+            status_forcelist=[408, 500, 502, 503, 504],
             allowed_methods=["GET", "POST", "PUT", "DELETE", "PATCH"]
         )
 

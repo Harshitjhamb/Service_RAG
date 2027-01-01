@@ -89,6 +89,7 @@ async def handle_query(sio, sid, data):
                 json={
                     "question": data["question"],
                     "document_id": document_id,
+                    "user_id": user["id"],
                     "use_cache": data.get("use_cache", True),
                     "include_citations": data.get("include_citations", True)
                 }

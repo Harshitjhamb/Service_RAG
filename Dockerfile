@@ -24,4 +24,6 @@ RUN ln -sT /data/uploads document-service/uploads \
  && ln -sT /data/settings settings-service/data
 # The last three keep memory use low enough for a small server
 ENV PYTHONUNBUFFERED=1 MALLOC_ARENA_MAX=2 MAX_PARSE_PROCESSES=1 INDEX_CACHE_SIZE=1
+# Limits for a public site: questions per user, and dollars for everyone together
+ENV DAILY_QUESTIONS=20 DAILY_BUDGET=0.5
 CMD ["python", "start.py"]
