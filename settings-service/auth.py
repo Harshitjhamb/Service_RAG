@@ -14,6 +14,7 @@ from contextlib import closing
 from typing import Optional
 
 import config
+from common_passwords import is_easy_to_guess
 
 DATABASE = "data/settings.db"
 ADMIN_ID = 1
@@ -81,9 +82,12 @@ def _scrypt(secret: str, salt: bytes, n: int, r: int, p: int) -> bytes:
     return hashlib.scrypt(secret.encode(), salt=salt, n=n, r=r, p=p, maxmem=256 * n * r, dklen=32)
 
 
-def _check_new_password(password: str) -> None:
+def _check_new_password(password: str, username: str) -> None:
     if not MIN_PASSWORD <= len(password) <= MAX_PASSWORD:
         raise AuthError(400, f"Use a password of {MIN_PASSWORD} to {MAX_PASSWORD} characters.")
+    if is_easy_to_guess(password, username):
+        raise AuthError(400, "This password is too easy to guess. Do not use a common password or your username, even "
+                             "with numbers or symbols added. A few unrelated words work well.")
 
 
 def _clean_answer(answer: str) -> str:
@@ -150,7 +154,7 @@ def sign_up(username: str, password: str, question: str, answer: str, code: str 
     username = username.strip()
     if not 1 <= len(username) <= MAX_USERNAME:
         raise AuthError(400, f"Use a username of 1 to {MAX_USERNAME} characters.")
-    _check_new_password(password)
+    _check_new_password(password, username)
     _check_question(question, answer)
     try:
         with closing(sqlite3.connect(DATABASE)) as conn, conn:
@@ -175,7 +179,7 @@ def change_password(token: str, current: str, new: str) -> None:
     user = _require_user(token)
     if not _password_is_right(user, current):
         raise AuthError(403, "The current password is wrong.")
-    _check_new_password(new)
+    _check_new_password(new, user["username"])
     with closing(sqlite3.connect(DATABASE)) as conn, conn:
         conn.execute("UPDATE users SET password_hash = ? WHERE id = ?", (hash_secret(new), user["id"]))
         conn.execute("DELETE FROM sessions WHERE user_id = ? AND token_hash != ?", (user["id"], _token_hash(token)))
@@ -217,7 +221,7 @@ def security_question(username: str) -> str:
 def reset_forgotten_password(username: str, answer: str, password: str) -> str:
     """Answer the security question to set a new password. Logs out everywhere and returns a session token."""
     user = _user_with_question(username)
-    _check_new_password(password)
+    _check_new_password(password, username)
     answer_throttle.attempt(user["id"])
     if len(answer) > MAX_ANSWER or not secret_matches(_clean_answer(answer), user["answer_hash"]):
         raise AuthError(400, "That answer is not right.")
@@ -229,7 +233,7 @@ def reset_forgotten_password(username: str, answer: str, password: str) -> str:
 
 def reset_password_as_host(username: str, password: str) -> None:
     """For whoever runs the server. Also clears the security question, so the user chooses a new one."""
-    _check_new_password(password)
+    _check_new_password(password, username)
     user = _find_user(username)
     if user is None:
         raise AuthError(404, "There is no account with that username.")

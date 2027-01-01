@@ -91,6 +91,7 @@ The app opens on a login screen where anyone can also sign up with a username, a
 How it is protected:
 
 - The gateway and the chat connection refuse every request without a login. Only `/health`, the gateway's status page and the login endpoints are public.
+- New passwords need at least 8 characters. The 100,000 most used passwords and the username are refused, even with a few numbers or symbols added.
 - Passwords and answers are stored as salted scrypt hashes. Five wrong passwords in a row pause that account's logins for a minute, and five wrong answers pause its password reset for 15 minutes.
 - A login lasts seven days. Its token is kept in an HttpOnly, SameSite cookie, and only a hash of it is stored.
 

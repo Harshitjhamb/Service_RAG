@@ -40,15 +40,20 @@ interface NewPasswordProps {
 export function NewPasswordFields({ label, password, repeated, onPassword, onRepeated }: NewPasswordProps) {
   return (
     <>
-      <Field
-        id="new-password"
-        label={label}
-        type="password"
-        value={password}
-        onChange={(e) => onPassword(e.target.value)}
-        autoComplete="new-password"
-        maxLength={128}
-      />
+      <div className="space-y-1">
+        <Field
+          id="new-password"
+          label={label}
+          type="password"
+          value={password}
+          onChange={(e) => onPassword(e.target.value)}
+          autoComplete="new-password"
+          maxLength={128}
+        />
+        <p className="text-xs text-muted-foreground">
+          At least {MIN_PASSWORD} characters, and not a common password such as Password123.
+        </p>
+      </div>
       <Field
         id="repeated"
         label={`Repeat ${label.toLowerCase()}`}
