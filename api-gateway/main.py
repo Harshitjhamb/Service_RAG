@@ -17,7 +17,7 @@ from dependencies import ALLOWED_ORIGINS, auth_client, service_registry, service
 from middleware import AuthMiddleware, RequestLoggingMiddleware, ErrorHandlingMiddleware
 
 # Import routers
-from routers import auth, health, documents, trees, queries, chat, settings, conversations, cache
+from routers import auth, health, documents, drive, trees, queries, chat, settings, conversations, cache
 
 # Configure logging
 logging.basicConfig(
@@ -95,6 +95,7 @@ async def root():
 app.include_router(auth.router)
 app.include_router(health.router)
 app.include_router(documents.router)
+app.include_router(drive.router)
 app.include_router(trees.router)
 app.include_router(queries.router)
 app.include_router(chat.router)

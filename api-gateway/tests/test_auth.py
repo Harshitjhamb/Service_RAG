@@ -262,6 +262,13 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(self.forwarded, [])
         self.assertEqual(self.asha.get("/api/settings/model").status_code, 200)
 
+    def test_drive_is_offered_only_when_it_is_set_up(self):
+        self.sign_up(self.asha, "asha")
+        self.assertIsNone(self.asha.get("/api/drive/config").json())
+        with mock.patch.multiple("routers.drive", CLIENT_ID="12-ab.apps.googleusercontent.com", API_KEY="key"):
+            self.assertEqual(self.asha.get("/api/drive/config").json(),
+                             {"client_id": "12-ab.apps.googleusercontent.com", "api_key": "key"})
+
     def test_outlines_come_without_text(self):
         self.sign_up(self.asha, "asha")
         doc = self.storage("/documents", owner_id=1, filename="resume.pdf", file_path="x", size=1)

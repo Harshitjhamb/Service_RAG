@@ -45,6 +45,8 @@ services:
       - STORAGE_SERVICE_URL=http://storage-service:8005
       - CACHE_SERVICE_URL=http://cache-service:8006
       - SETTINGS_SERVICE_URL=http://settings-service:8007
+      - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID:-}
+      - GOOGLE_API_KEY=${GOOGLE_API_KEY:-}
     depends_on:
       - document-service
       - tree-service

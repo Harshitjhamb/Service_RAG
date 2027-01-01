@@ -13,7 +13,8 @@ A production-ready, reasoning-based Retrieval-Augmented Generation (RAG) system 
 - **User accounts** that keep everyone's documents and chats private.
 - **Saved chats** in the sidebar, which you can search, reopen and delete after logging in again.
 - **Sources** with every answer: the sections and pages it is based on, marked on a strip that stands for the whole document. Click one to see it in the table of contents.
-- **Light and dark mode**, remembered in your browser.
+- **Google Drive**: pick PDFs from your Drive as well as from your computer, once it is set up.
+- **Dark mode**, with a light mode you can switch to. Your browser remembers the choice.
 
 ## Tech Stack
 
@@ -85,6 +86,19 @@ If someone cannot answer their question either, whoever runs the server can set 
 ```
 docker exec -it service_rag-settings python reset_password.py
 ```
+
+## Google Drive
+
+The documents page can also add PDFs from Google Drive. The button appears once the app has two values from your own Google Cloud project, which is free:
+
+1. [Create a project and enable the Google Picker API and the Google Drive API](https://console.cloud.google.com/flows/enableapi?apiid=picker.googleapis.com,drive.googleapis.com).
+2. Open [Google Auth platform](https://console.cloud.google.com/auth/overview), choose **Get started**, and fill in the app's name and your email. Choose **External** as the audience. Then press **Publish app** under **Audience**, so that everyone can use it.
+3. Under **Clients**, create a client of the type **Web application**. Add the app's addresses under **Authorized JavaScript origins**, such as `http://localhost:3000` and `https://rag.example.com`. Its client ID is the first value.
+4. Under [Credentials](https://console.cloud.google.com/apis/credentials), create an **API key**. Restrict it to the two APIs above, and to the websites from step 3 plus `https://docs.google.com/*`. This is the second value.
+
+Put them in `.env` as `GOOGLE_CLIENT_ID` and `GOOGLE_API_KEY` and run `docker compose up -d`. On Render, add them under **Environment**.
+
+Visitors' browsers see both values, which is how Google's picker works. The restrictions in steps 3 and 4 stop other websites from using them. The app can open only the files someone picks. It copies them through the browser and does not store the access.
 
 ## Deploy on Render
 
