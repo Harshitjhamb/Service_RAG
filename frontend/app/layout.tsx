@@ -7,7 +7,7 @@ import { Toaster } from 'react-hot-toast'
 const inter = Inter({ subsets: ['latin'] })
 
 export const metadata: Metadata = {
-  title: 'Indexer - RAG System',
+  title: 'Service_RAG',
   description: 'Beautiful RAG system with microservice architecture',
   keywords: ['RAG', 'PDF', 'AI', 'Document Processing', 'PageIndex'],
 }

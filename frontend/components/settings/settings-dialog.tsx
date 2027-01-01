@@ -203,7 +203,7 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
         <DialogHeader>
           <DialogTitle>Settings</DialogTitle>
           <DialogDescription>
-            Configure your Indexer application settings
+            Configure your Service_RAG application settings
           </DialogDescription>
         </DialogHeader>
 
