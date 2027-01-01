@@ -100,9 +100,11 @@ class GatewayTests(unittest.TestCase):
         return TestClient(STORAGE.app).post(path, json=body).json()["id"]
 
     def routes(self):
-        for route in main.app.routes:
-            for method in route.methods - {"HEAD", "OPTIONS"}:
-                yield method, route.path
+        for path, methods in main.app.openapi()["paths"].items():
+            for method in methods:
+                yield method.upper(), path
+        for path in ("/docs", "/docs/oauth2-redirect", "/openapi.json", "/redoc"):
+            yield "GET", path
 
     # ---- logging in
 
@@ -118,14 +120,14 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(self.forwarded, [])
 
     def test_sign_up_login_and_logout(self):
-        self.assertEqual(self.asha.get("/api/auth/status").json(), {"has_accounts": False, "user": None})
+        self.assertEqual(self.asha.get("/api/auth/status").json(), {"has_accounts": False, "needs_signup_code": False, "user": None})
         created = self.sign_up(self.asha, "asha")
         asha = {"id": 1, "username": "asha", "is_admin": True, "has_security_question": True}
         self.assertEqual(created.json(), asha)  # the token is only in the cookie
         cookie = created.headers["set-cookie"].lower()
         self.assertIn("httponly", cookie)
         self.assertIn("samesite=strict", cookie)
-        self.assertEqual(self.asha.get("/api/auth/status").json(), {"has_accounts": True, "user": asha})
+        self.assertEqual(self.asha.get("/api/auth/status").json(), {"has_accounts": True, "needs_signup_code": False, "user": asha})
         self.assertEqual(self.asha.get("/api/chat/info").status_code, 200)
 
         stolen = dict(self.asha.cookies)
