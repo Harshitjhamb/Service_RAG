@@ -113,10 +113,9 @@ def calculate_cost(tokens: int, model: str) -> float:
 
     return round(cost, 6)
 
-def generate_cache_key(question: str, document_id: int) -> str:
-    """Generate cache key from question and document ID"""
-    content = f"{question}:{document_id}"
-    return hashlib.md5(content.encode()).hexdigest()
+def generate_cache_key(*parts: Any) -> str:
+    """Generate cache key from everything that affects the answer"""
+    return hashlib.md5(json.dumps(parts).encode()).hexdigest()
 
 async def call_llm(prompt: str, api_key: str, model: str, temperature: float = 0.3, max_tokens: int = 3000) -> tuple[str, int]:
     """Call OpenAI LLM and return response with token count"""
@@ -215,11 +214,11 @@ async def check_cache(cache_key: str) -> Optional[Dict[str, Any]]:
     """Check if query result is cached"""
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
-            response = await client.get(f"{CACHE_SERVICE}/cache", params={"key": cache_key})
-            if response.status_code == 200:
-                data = response.json()
-                if data.get("found"):
-                    return data.get("value")
+            response = await client.get(f"{CACHE_SERVICE}/cache/{cache_key}")
+            response.raise_for_status()
+            data = response.json()
+            if data.get("found"):
+                return data.get("value")
     except Exception as e:
         logger.warning(f"Cache check failed: {e}")
     return None
@@ -228,10 +227,11 @@ async def store_in_cache(cache_key: str, value: Dict[str, Any], ttl: int = 86400
     """Store query result in cache"""
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
-            await client.post(
+            response = await client.post(
                 f"{CACHE_SERVICE}/cache",
-                json={"key": cache_key, "value": value, "ttl": ttl}
+                json={"key": cache_key, "value": value, "ttl_seconds": ttl}
             )
+            response.raise_for_status()
     except Exception as e:
         logger.warning(f"Cache store failed: {e}")
 
@@ -501,17 +501,7 @@ async def query_document(request: QueryRequest):
     logger.info(f"Processing query for document {request.document_id}: {request.question}")
 
     try:
-        # Check cache first
-        cached_result = None
-        if request.use_cache:
-            cache_key = generate_cache_key(request.question, request.document_id)
-            cached_result = await check_cache(cache_key)
-            if cached_result:
-                logger.info("Returning cached result")
-                return QueryResponse(**cached_result, cached=True)
-
         # Get configuration
-        api_key = await get_api_key()
         model_config = await get_model_config()
         query_settings = await get_query_settings()
 
@@ -519,6 +509,7 @@ async def query_document(request: QueryRequest):
         temperature = model_config.get("temperature", 0.7)
         max_tokens = model_config.get("max_tokens", 3000)
         citation_style = query_settings.get("citation_style", "inline")
+        max_added_nodes = query_settings.get("max_context_nodes", 5)
 
         # Get tree structure
         tree_data = await get_tree_from_storage(request.document_id)
@@ -527,6 +518,18 @@ async def query_document(request: QueryRequest):
         if not tree:
             raise HTTPException(status_code=404, detail="No tree structure found for document")
 
+        # Check cache. Re-indexing creates a new tree id, so old answers are not reused.
+        if request.use_cache:
+            cache_key = generate_cache_key(
+                request.question, request.document_id, tree_data.get("id"), request.include_citations,
+                model, temperature, max_tokens, citation_style, max_added_nodes
+            )
+            cached_result = await check_cache(cache_key)
+            if cached_result:
+                logger.info("Returning cached result")
+                return QueryResponse(**{**cached_result, "cached": True, "tokens_used": 0, "cost": 0.0})
+
+        api_key = await get_api_key()
         index = await get_tree_index(tree_data)
 
         # Stage 1: Tree search with keyword hints
@@ -547,7 +550,7 @@ async def query_document(request: QueryRequest):
             temperature=temperature,
             max_tokens=max_tokens,
             citation_style=citation_style if request.include_citations else "none",
-            max_added_nodes=query_settings.get("max_context_nodes", 5)
+            max_added_nodes=max_added_nodes
         )
         thinking += notes
 

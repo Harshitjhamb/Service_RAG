@@ -77,7 +77,7 @@ Documents indexed by an earlier version keep their old tree until you call `POST
 2. **Sufficiency check.** If the selected text is not enough, the system backtracks or checks adjacent sections.
 3. **Answer generation.** The LLM answers with inline citations.
 
-Each response includes the answer, citations, relevant nodes, cost and cache status. Results are cached for identical future queries.
+Each response includes the answer, citations, relevant nodes, cost and cache status. Repeating a question returns the cached answer at no cost until it expires, the document is re-indexed, or the model or answer settings change.
 
 Optional Query Service environment variables:
 
