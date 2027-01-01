@@ -96,7 +96,7 @@ docker exec -it service_rag-settings python reset_password.py
 
 Everyone who signs up spends your OpenAI credit, so set a monthly budget in your OpenAI account. To let in only people you invite, add a `SIGNUP_CODE` under **Environment**. With your own domain, also add `ALLOWED_ORIGINS`, such as `https://rag.example.com`.
 
-Accounts, chats and documents are on the disk at `/data`. Render's free plan has no disk, so there they are lost whenever the app restarts or sleeps.
+`render.yaml` uses Render's free plan, which sleeps after 15 minutes without visitors. Sleeping and restarting delete all accounts, chats and documents. To keep them, switch to the paid plan with a disk, as described in that file.
 
 ## Deploy on Your Own Server
 
