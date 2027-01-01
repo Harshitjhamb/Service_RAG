@@ -1,12 +1,17 @@
 'use client'
 
 import { useState } from 'react'
+import { AuthGate } from '@/components/auth/auth-gate'
 import { Sidebar } from '@/components/sidebar'
 import { ChatInterface } from '@/components/chat/chat-interface'
 import { DocumentsPanel } from '@/components/documents/documents-panel'
 import { SettingsDialog } from '@/components/settings/settings-dialog'
 
-export default function Home() {
+export default function Page() {
+  return <AuthGate><Home /></AuthGate>
+}
+
+function Home() {
   const [currentView, setCurrentView] = useState<'chat' | 'documents'>('chat')
   const [selectedDocument, setSelectedDocument] = useState<string | null>(null)
   const [draft, setDraft] = useState('') // a question the next chat starts with

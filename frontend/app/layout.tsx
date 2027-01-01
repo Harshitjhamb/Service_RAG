@@ -1,7 +1,6 @@
 import type { Metadata } from 'next'
 import { Hanken_Grotesk, Literata } from 'next/font/google'
 import './globals.css'
-import { AuthGate } from '@/components/auth/auth-gate'
 import { Providers } from '@/components/providers'
 import { Toaster } from 'react-hot-toast'
 
@@ -23,7 +22,7 @@ export default function RootLayout({
     <html lang="en" className={`${sans.variable} ${serif.variable}`} suppressHydrationWarning>
       <body className="font-sans antialiased">
         <Providers>
-          <AuthGate>{children}</AuthGate>
+          {children}
           <Toaster
             position="bottom-right"
             toastOptions={{

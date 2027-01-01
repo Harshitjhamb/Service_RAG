@@ -92,7 +92,7 @@ docker exec -it service_rag-settings python reset_password.py
 The documents page can also add PDFs from Google Drive. The button appears once the app has two values from your own Google Cloud project, which is free:
 
 1. [Create a project and enable the Google Picker API and the Google Drive API](https://console.cloud.google.com/flows/enableapi?apiid=picker.googleapis.com,drive.googleapis.com).
-2. Open [Google Auth platform](https://console.cloud.google.com/auth/overview), choose **Get started**, and fill in the app's name and your email. Choose **External** as the audience. Then press **Publish app** under **Audience**, so that everyone can use it.
+2. Open [Google Auth platform](https://console.cloud.google.com/auth/overview), choose **Get started**, and fill in the app's name and your email. Choose **External** as the audience. Under **Branding**, fill in the app's address and its `/privacy` and `/terms` pages. Then press **Publish app** under **Audience**, so that everyone can use it. Until then, only people listed there as test users can.
 3. Under **Clients**, create a client of the type **Web application**. Add the app's addresses under **Authorized JavaScript origins**, such as `http://localhost:3000` and `https://rag.example.com`. Its client ID is the first value.
 4. Under [Credentials](https://console.cloud.google.com/apis/credentials), create an **API key**. Restrict it to the two APIs above, and to the websites from step 3 plus `https://docs.google.com/*`. This is the second value.
 
