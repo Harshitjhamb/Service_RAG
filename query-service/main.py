@@ -10,7 +10,7 @@ import tiktoken
 import json
 import hashlib
 import asyncio
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 
 from retrieval import TreeIndex
 
@@ -92,8 +92,8 @@ def count_tokens(text: str, model: str = "gpt-4o-2024-11-20") -> int:
         logger.warning(f"Token counting failed: {e}, using estimate")
         return len(text) // 4
 
-def calculate_cost(tokens: int, model: str) -> float:
-    """Calculate cost based on tokens and model (prices per million tokens)"""
+def calculate_cost(tokens: Counter, model: str) -> float:
+    """Calculate cost from input and output tokens (prices per million tokens)"""
     costs = {
         "gpt-4o": {"input": 2.50, "output": 10.00},
         "gpt5": {"input": 1.25, "output": 10.00},
@@ -103,13 +103,7 @@ def calculate_cost(tokens: int, model: str) -> float:
 
     base_model = model if model in costs else "gpt-4o"
 
-    # Assume roughly 2/3 input, 1/3 output
-    input_tokens = tokens * 0.66
-    output_tokens = tokens * 0.34
-
-    # Prices are per million tokens
-    cost = (input_tokens / 1_000_000 * costs[base_model]["input"] +
-            output_tokens / 1_000_000 * costs[base_model]["output"])
+    cost = sum(tokens[kind] / 1_000_000 * price for kind, price in costs[base_model].items())
 
     return round(cost, 6)
 
@@ -117,8 +111,8 @@ def generate_cache_key(*parts: Any) -> str:
     """Generate cache key from everything that affects the answer"""
     return hashlib.md5(json.dumps(parts).encode()).hexdigest()
 
-async def call_llm(prompt: str, api_key: str, model: str, temperature: float = 0.3, max_tokens: int = 3000) -> tuple[str, int]:
-    """Call OpenAI LLM and return response with token count"""
+async def call_llm(prompt: str, api_key: str, model: str, temperature: float = 0.3, max_tokens: int = 3000) -> tuple[str, Counter]:
+    """Call OpenAI LLM and return response with its input and output token counts"""
     try:
         client = AsyncOpenAI(api_key=api_key)
         response = await client.chat.completions.create(
@@ -132,7 +126,10 @@ async def call_llm(prompt: str, api_key: str, model: str, temperature: float = 0
         )
 
         content = response.choices[0].message.content.strip()
-        tokens = response.usage.total_tokens
+        tokens = Counter(
+            input=response.usage.prompt_tokens,
+            output=response.usage.completion_tokens
+        )
 
         return content, tokens
     except Exception as e:
@@ -244,7 +241,7 @@ async def stage1_tree_search(
     index: TreeIndex,
     api_key: str,
     model: str
-) -> tuple[List[str], str, int]:
+) -> tuple[List[str], str, Counter]:
     """
     Stage 1: Tree Search
     The LLM picks sections from the document outline, helped by keyword matches.
@@ -345,14 +342,14 @@ async def retrieve_and_answer(
     max_tokens: int,
     citation_style: str,
     max_added_nodes: int
-) -> tuple[str, List[Dict[str, Any]], int, List[str], str]:
+) -> tuple[str, List[Dict[str, Any]], Counter, List[str], str]:
     """
     Stage 2 with backtracking. The LLM either answers or says what is missing, in which
     case sections are added and it tries again. The last round must answer, so a question
     that needs no backtracking costs no extra call.
     Returns: (answer, citations, tokens_used, final node_list, notes on backtracking)
     """
-    total_tokens, notes = 0, ""
+    total_tokens, notes = Counter(), ""
     for attempt in range(MAX_BACKTRACKS + 1):
         answer, citations, tokens = await stage2_answer_generation(
             question, node_list, index, api_key, model, temperature, max_tokens,
@@ -389,7 +386,7 @@ async def stage2_answer_generation(
     max_tokens: int,
     citation_style: str,
     can_backtrack: bool = False
-) -> tuple[str, List[Dict[str, Any]], int]:
+) -> tuple[str, List[Dict[str, Any]], Counter]:
     """
     Stage 2: Answer Generation (PageIndex approach)
     Retrieve text from selected nodes and generate answer
@@ -401,7 +398,7 @@ async def stage2_answer_generation(
 
     if not relevant_content:
         logger.warning("No text content found in selected nodes")
-        return "I couldn't find relevant content to answer this question.", [], 0
+        return "I couldn't find relevant content to answer this question.", [], Counter()
 
     citations = []
     for node_id in used_nodes:
@@ -477,7 +474,7 @@ Answer:"""
     # Call LLM
     answer, tokens = await call_llm(answer_prompt, api_key, model, temperature=temperature, max_tokens=max_tokens)
 
-    logger.info(f"Generated answer ({tokens} tokens)")
+    logger.info(f"Generated answer ({tokens.total()} tokens)")
     return answer, citations, tokens
 
 # API Endpoints
@@ -558,8 +555,9 @@ async def query_document(request: QueryRequest):
         thinking += notes
 
         # Calculate total tokens and cost
-        total_tokens = tokens_stage1 + tokens_stage2
-        cost = calculate_cost(total_tokens, model)
+        tokens = tokens_stage1 + tokens_stage2
+        total_tokens = tokens.total()
+        cost = calculate_cost(tokens, model)
 
         # Prepare response
         result = QueryResponse(

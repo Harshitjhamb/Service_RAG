@@ -5,6 +5,7 @@ import json
 import os
 import sys
 import unittest
+from collections import Counter
 from unittest import mock
 
 import httpx
@@ -99,7 +100,7 @@ class QueryFlowTests(unittest.TestCase):
 
         async def call_llm(prompt, *args, **kwargs):
             prompts.append(prompt)
-            return replies[len(prompts) - 1], 100
+            return replies[len(prompts) - 1], Counter(input=90, output=10)
 
         async def value(result):
             return result
@@ -126,6 +127,8 @@ class QueryFlowTests(unittest.TestCase):
         self.assertEqual(response.citations, [
             {"node_id": "0001", "section": "1.1 Paging", "start_page": 2, "end_page": 3}])
         self.assertEqual(response.tokens_used, 200)
+        # 180 input tokens at $2.50 and 20 output tokens at $10 per million
+        self.assertAlmostEqual(response.cost, 0.00065)
         self.assertEqual(response.thinking, "because")
 
     def test_backtracks_to_requested_sections(self):
