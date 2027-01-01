@@ -111,3 +111,4 @@ docs/.build/
 encryption.key
 .encryption_key
 */.encryption_key
+*.tsbuildinfo
