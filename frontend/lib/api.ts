@@ -36,6 +36,11 @@ export interface AuthStatus {
   user: User | null
 }
 
+export interface SignUpCheck {
+  username_taken: boolean
+  easy_to_guess?: boolean // unknown while the password is too short
+}
+
 interface SecurityQuestion {
   question: string
   answer: string
@@ -52,6 +57,14 @@ export const authApi = {
 
   signUp: async (form: SecurityQuestion & { username: string; password: string; code: string }): Promise<User> => {
     const response = await api.post<User>('/api/auth/signup', form)
+    return response.data
+  },
+
+  /**
+   * What to tell someone who is still typing. Signing up checks both again.
+   */
+  checkSignUp: async (username: string, password: string): Promise<SignUpCheck> => {
+    const response = await api.post<SignUpCheck>('/api/auth/check', { username, password })
     return response.data
   },
 

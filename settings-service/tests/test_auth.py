@@ -131,6 +131,12 @@ class AuthTests(unittest.TestCase):
             self.assert_refused(400, auth.reset_password_as_host, "asha", easy)
         self.assertTrue(auth.login("asha", PASSWORD))
 
+    def test_the_form_is_checked_while_typing(self):
+        self.sign_up("asha")
+        for username, password, taken, easy in ((" ASHA ", "", True, True), ("ben", "Password1", False, True),
+                                                ("ben", "ben-2027", False, True), ("ben", PASSWORD, False, False)):
+            self.assertEqual(auth.check_sign_up(username, password), {"username_taken": taken, "easy_to_guess": easy})
+
     def test_an_old_easy_password_still_logs_in(self):
         self.sign_up("asha")
         auth._replace_password(1, "password")

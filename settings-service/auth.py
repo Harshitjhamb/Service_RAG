@@ -166,6 +166,11 @@ def sign_up(username: str, password: str, question: str, answer: str, code: str 
     return _start_session(user_id)
 
 
+def check_sign_up(username: str, password: str) -> dict:
+    """What the form can say while someone is still typing. Signing up checks both again."""
+    return {"username_taken": _find_user(username) is not None, "easy_to_guess": is_easy_to_guess(password, username)}
+
+
 def login(username: str, password: str) -> str:
     """Returns a session token."""
     user = _find_user(username)

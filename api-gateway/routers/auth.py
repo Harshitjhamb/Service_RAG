@@ -49,6 +49,12 @@ async def sign_up(form: Dict[str, Any], request: Request, response: Response):
     return await _start_session("/auth/signup", form, request, response)
 
 
+@router.post("/check")
+async def check_sign_up(form: Dict[str, Any], request: Request):
+    """Whether a username is taken and a password easy to guess"""
+    return await _forward("/auth/check", form, request)
+
+
 @router.post("/login")
 async def login(form: Dict[str, Any], request: Request, response: Response):
     return await _start_session("/auth/login", form, request, response)

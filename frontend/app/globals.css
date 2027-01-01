@@ -74,6 +74,10 @@
       animation-iteration-count: 1 !important;
       transition-duration: 0.01ms !important;
     }
+
+    .leaning {
+      transform: none !important;
+    }
   }
 }
 
@@ -187,6 +191,60 @@
   .rise {
     animation: rise 0.35s cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
   }
+
+  /* Letters or words that appear as they are written */
+  .ink {
+    animation: ink 0.3s ease-out backwards;
+  }
+
+  .tick {
+    stroke-dasharray: 1;
+    animation: draw 0.3s ease-out backwards;
+  }
+
+  .shake {
+    animation: shake 0.35s ease-in-out;
+  }
+
+  /* --lean-x and --lean-y go from -0.5 to 0.5 */
+  .leaning {
+    transform: perspective(1200px) rotateX(calc(var(--lean-y, 0) * -5deg)) rotateY(calc(var(--lean-x, 0) * 6deg));
+    transition: transform 0.25s ease-out;
+  }
+
+  /* A library card in the pocket of a book. --in-pocket is how far it is still inside. */
+  .reader-card {
+    border-radius: 8px 8px 0 0;
+    color: #1d2a24;
+    background: #f6f4ea;
+    box-shadow: 0 10px 30px -8px rgb(0 0 0 / 0.5);
+    transform: translateY(var(--in-pocket)) rotate(-1.2deg);
+    transition: transform 0.7s cubic-bezier(0.3, 1.5, 0.5, 1);
+    animation: take-out 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+  }
+
+  .reader-card-finished {
+    transform: translateY(-4px) rotate(0);
+  }
+
+  .reader-card-pocket {
+    position: relative;
+    height: 84px;
+    margin: -28px -12px 0;
+    border-radius: 0 0 12px 12px;
+    background: linear-gradient(rgb(255 255 255 / 0.1), transparent 3px), #1f5a45;
+    filter: drop-shadow(0 -3px 5px rgb(0 0 0 / 0.3));
+    mask: radial-gradient(circle 24px at 50% 0, transparent 23px, #000 24px); /* the notch for a thumb */
+  }
+
+  .stamp {
+    flex-shrink: 0;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: #22406b;
+    animation: stamp 0.35s cubic-bezier(0.3, 0, 0.3, 1) backwards;
+  }
 }
 
 @layer utilities {
@@ -218,4 +276,27 @@
 
 @keyframes rise {
   from { opacity: 0; transform: translateY(0.625rem); }
+}
+
+@keyframes ink {
+  from { opacity: 0; }
+}
+
+@keyframes draw {
+  from { stroke-dashoffset: 1; }
+  to { stroke-dashoffset: 0; }
+}
+
+@keyframes shake {
+  20%, 60% { transform: translateX(-5px); }
+  40%, 80% { transform: translateX(5px); }
+}
+
+@keyframes take-out {
+  from { transform: translateY(100%) rotate(-1.2deg); }
+}
+
+@keyframes stamp {
+  from { opacity: 0; transform: scale(2); }
+  65% { opacity: 1; transform: scale(0.92); }
 }

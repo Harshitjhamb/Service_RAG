@@ -5,10 +5,11 @@ import toast from 'react-hot-toast'
 import { useAuth } from '@/components/auth/auth-gate'
 import {
   checkNewPassword,
-  Field,
   FormError,
   NewPasswordFields,
+  PasswordField,
   SecurityQuestionFields,
+  useSignUpCheck,
   useSubmit,
 } from '@/components/auth/form-fields'
 import { Button } from '@/components/ui/button'
@@ -29,8 +30,9 @@ function ChangePassword() {
   const [current, setCurrent] = useState('')
   const [password, setPassword] = useState('')
   const [repeated, setRepeated] = useState('')
+  const check = useSignUpCheck(user.username, password)
 
-  const { error, isBusy, submit } = useSubmit(async () => {
+  const { error, isBusy, form } = useSubmit(async () => {
     checkNewPassword(password, repeated)
     await authApi.changePassword(current, password)
     setCurrent('')
@@ -48,12 +50,13 @@ function ChangePassword() {
         </CardDescription>
       </CardHeader>
       <CardContent>
-        <form onSubmit={submit} className="max-w-sm space-y-4">
+        <form {...form} className="max-w-sm space-y-4">
           <CurrentPasswordField id="current-password" value={current} onChange={setCurrent} />
           <NewPasswordFields
             label="New password"
             password={password}
             repeated={repeated}
+            check={check}
             onPassword={setPassword}
             onRepeated={setRepeated}
           />
@@ -70,7 +73,7 @@ function ChangeSecurityQuestion() {
   const [answer, setAnswer] = useState('')
   const [password, setPassword] = useState('')
 
-  const { error, isBusy, submit } = useSubmit(async () => {
+  const { error, isBusy, form } = useSubmit(async () => {
     await authApi.setSecurityQuestion({ question, answer, password })
     setQuestion('')
     setAnswer('')
@@ -85,7 +88,7 @@ function ChangeSecurityQuestion() {
         <CardDescription>This replaces the question and answer you chose before.</CardDescription>
       </CardHeader>
       <CardContent>
-        <form onSubmit={submit} className="max-w-sm space-y-4">
+        <form {...form} className="max-w-sm space-y-4">
           <SecurityQuestionFields
             question={question}
             answer={answer}
@@ -109,14 +112,6 @@ interface CurrentPasswordProps {
 
 function CurrentPasswordField({ id, value, onChange }: CurrentPasswordProps) {
   return (
-    <Field
-      id={id}
-      label="Current password"
-      type="password"
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-      autoComplete="current-password"
-      maxLength={128}
-    />
+    <PasswordField id={id} label="Current password" value={value} onChange={(e) => onChange(e.target.value)} />
   )
 }

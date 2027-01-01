@@ -6,6 +6,10 @@ class Credentials(BaseModel):
     username: str
     password: str
 
+class SignUpCheck(BaseModel):
+    username: str = Field(max_length=64)
+    password: str = Field(max_length=128)
+
 class SignUp(Credentials):
     question: str
     answer: str
