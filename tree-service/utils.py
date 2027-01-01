@@ -247,7 +247,8 @@ def post_processing(structure: List[Dict], end_physical_index: int) -> List[Dict
         item['start_index'] = item.get('physical_index')
         if i < len(structure) - 1:
             if structure[i + 1].get('appear_start') == 'yes':
-                item['end_index'] = structure[i + 1]['physical_index'] - 1
+                # Several sections can share a page, so never end before the start.
+                item['end_index'] = max(item['start_index'], structure[i + 1]['physical_index'] - 1)
             else:
                 item['end_index'] = structure[i + 1]['physical_index']
         else:

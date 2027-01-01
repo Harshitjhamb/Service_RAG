@@ -81,6 +81,7 @@ class TreeIndex:
         self.references: Dict[str, List[Tuple[str, str]]] = {}
         self._covering: Dict[int, List[str]] = defaultdict(list)
         self._flatten(tree if isinstance(tree, list) else [tree], 0, None)
+        self._repair_empty_sections()
 
         self._postings: Dict[str, Dict[int, int]] = defaultdict(dict)
         self._lengths: Dict[int, int] = {}
@@ -115,6 +116,14 @@ class TreeIndex:
                     self.pages.setdefault(number, page_text)
                     self._covering[number].append(node_id)
             self._flatten(node.get("nodes") or node.get("children") or [], depth + 1, node_id or parent)
+
+    def _repair_empty_sections(self) -> None:
+        """Older trees can end a section before its start page, which left it without text."""
+        for node_id, node in self.nodes.items():
+            page = node.get("start_index")
+            if not self.node_pages[node_id] and page in self.pages:
+                self.node_pages[node_id] = [page]
+                self._covering[page].append(node_id)
 
     # -- search ---------------------------------------------------------------
 

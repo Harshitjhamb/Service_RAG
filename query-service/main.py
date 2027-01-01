@@ -36,6 +36,7 @@ SETTINGS_SERVICE = os.getenv("SETTINGS_SERVICE_URL", "http://settings-service:80
 # Retrieval limits
 OUTLINE_MAX_TOKENS = int(os.getenv("OUTLINE_MAX_TOKENS", "30000"))
 CONTEXT_MAX_TOKENS = int(os.getenv("CONTEXT_MAX_TOKENS", "60000"))
+SHORT_DOCUMENT_PAGES = 5
 MAX_BACKTRACKS = int(os.getenv("MAX_BACKTRACKS", "2"))  # 0 disables backtracking
 
 # Models
@@ -296,6 +297,8 @@ Directly return the final JSON structure. Do not output anything else."""
     node_list = [n for n in dict.fromkeys(exact + selected) if n in index.nodes]
     if not node_list:
         node_list = [h.node_id for h in hits[:3]]
+    if not node_list and len(index.pages) <= SHORT_DOCUMENT_PAGES:
+        node_list = list(index.order)  # cheaper to read it all than to miss the answer
 
     logger.info(f"LLM thinking: {thinking}")
     logger.info(f"Selected {len(node_list)} nodes: {node_list}")

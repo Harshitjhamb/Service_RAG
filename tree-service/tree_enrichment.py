@@ -110,6 +110,10 @@ def _title_line(title: str, lines: List[str], search_from: int) -> int:
                     return i
                 if not joined or not key.startswith(joined):
                     break
+        # "PrintEase" for the line "PrintEase | Live Demo | React.js"
+        for i in range(search_from, len(lines)):
+            if re.match(rf"\W*{re.escape(title.strip())}\s*[|:(\[–—-]", lines[i], re.I):
+                return i
     return search_from
 
 
