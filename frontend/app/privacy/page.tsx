@@ -19,6 +19,7 @@ export default function PrivacyPage() {
         <li>Your username and security question. Your password and the answer to that question are kept only as hashes, which cannot be turned back into text.</li>
         <li>The PDFs you add, their text and their table of contents.</li>
         <li>Your chats.</li>
+        <li>How many questions you ask each day and what answering them costs, because both have a daily limit.</li>
         <li>A copy of recent answers, for about a day, so that the same question is answered faster.</li>
         <li>Technical logs, such as the time of a request. The company that hosts the site may also log your internet address.</li>
       </ul>

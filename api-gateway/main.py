@@ -34,8 +34,9 @@ async def lifespan(app: FastAPI):
     logger.info("Starting API Gateway")
 
     service_registry.register("documents", service_url("document", 8001), max_retries=3, timeout=60.0)
-    service_registry.register("trees", service_url("tree", 8002), max_retries=3, timeout=300.0)
-    service_registry.register("queries", service_url("query", 8003), max_retries=3, timeout=120.0)
+    # These two can call OpenAI, and trying again would cost again
+    service_registry.register("trees", service_url("tree", 8002), max_retries=0, timeout=300.0)
+    service_registry.register("queries", service_url("query", 8003), max_retries=0, timeout=120.0)
     service_registry.register("chat", service_url("chat", 8004), max_retries=2, timeout=180.0)
     service_registry.register("storage", service_url("storage", 8005), max_retries=3, timeout=30.0)
     service_registry.register("cache", service_url("cache", 8006), max_retries=2, timeout=10.0)

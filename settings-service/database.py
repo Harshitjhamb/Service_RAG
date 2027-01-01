@@ -17,13 +17,12 @@ def init_db():
         )
     ''')
     conn.execute('''
-        CREATE TABLE IF NOT EXISTS usage_stats (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            date TEXT NOT NULL,
-            queries_count INTEGER DEFAULT 0,
-            tokens_used INTEGER DEFAULT 0,
-            cost REAL DEFAULT 0.0,
-            cache_hits INTEGER DEFAULT 0
+        CREATE TABLE IF NOT EXISTS usage (
+            day TEXT,
+            user_id INTEGER,
+            questions INTEGER NOT NULL,
+            cost REAL NOT NULL,
+            PRIMARY KEY (day, user_id)
         )
     ''')
     conn.commit()

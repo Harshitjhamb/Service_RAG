@@ -106,13 +106,13 @@ class QueryFlowTests(unittest.TestCase):
             return result
 
         main._index_cache.clear()
-        with mock.patch.multiple(
+        with mock.patch.object(main.budget, "report", mock.AsyncMock()), mock.patch.multiple(
             main, call_llm=call_llm,
             get_api_key=lambda: value("sk-test"), get_model_config=lambda: value({"model": "gpt-4o"}),
             get_query_settings=lambda: value(settings or {}),
             get_tree_from_storage=lambda i: value({"id": 7, "tree_data": tree or make_tree()}),
         ):
-            request = main.QueryRequest(question=question, document_id=1, use_cache=False)
+            request = main.QueryRequest(question=question, document_id=1, user_id=1, use_cache=False)
             return asyncio.run(main.query_document(request)), prompts
 
     @staticmethod

@@ -11,6 +11,8 @@ import copy
 from typing import Optional, List, Dict, Any, Tuple
 import httpx
 
+from budget import paid_call
+
 logger = logging.getLogger(__name__)
 
 
@@ -28,31 +30,32 @@ async def ChatGPT_API_async(model: str, prompt: str, api_key: str, max_retries: 
     messages = [{"role": "user", "content": prompt}]
 
     for i in range(max_retries):
-        try:
-            async with httpx.AsyncClient(timeout=120.0) as client:
-                response = await client.post(
-                    "https://api.openai.com/v1/chat/completions",
-                    headers={
-                        "Authorization": f"Bearer {api_key}",
-                        "Content-Type": "application/json"
-                    },
-                    json={
-                        "model": model,
-                        "messages": messages,
-                        "temperature": 0,
-                    }
-                )
-                response.raise_for_status()
-                data = response.json()
-                return data["choices"][0]["message"]["content"]
+        async with paid_call(prompt, model) as tokens:
+            try:
+                async with httpx.AsyncClient(timeout=120.0) as client:
+                    response = await client.post(
+                        "https://api.openai.com/v1/chat/completions",
+                        headers={
+                            "Authorization": f"Bearer {api_key}",
+                            "Content-Type": "application/json"
+                        },
+                        json={
+                            "model": model,
+                            "messages": messages,
+                            "temperature": 0,
+                        }
+                    )
+                    response.raise_for_status()
+                    data = response.json()
+                    tokens.update(input=data["usage"]["prompt_tokens"], output=data["usage"]["completion_tokens"])
+                    return data["choices"][0]["message"]["content"]
+            except Exception as e:
+                logger.error(f"ChatGPT API error (attempt {i+1}/{max_retries}): {e}")
 
-        except Exception as e:
-            logger.error(f"ChatGPT API error (attempt {i+1}/{max_retries}): {e}")
-            if i < max_retries - 1:
-                await asyncio.sleep(1)
-            else:
-                logger.error(f'Max retries reached for prompt: {prompt[:100]}...')
-                return "Error"
+        if i < max_retries - 1:
+            await asyncio.sleep(1)
+    logger.error(f'Max retries reached for prompt: {prompt[:100]}...')
+    return "Error"
 
 
 def get_json_content(response: str) -> str:

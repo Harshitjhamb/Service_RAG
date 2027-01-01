@@ -56,6 +56,7 @@ class CacheTests(unittest.TestCase):
             "get_tree_from_storage": mock.AsyncMock(side_effect=lambda doc_id: self.tree),
         }.items():
             self.patch(main, name, value)
+        self.patch(main.budget, "report", mock.AsyncMock())  # see test_budget.py
         self.patch(main.httpx, "AsyncClient", lambda **kw: real_client(transport=transport, **kw))
         main._index_cache.clear()
 
@@ -65,7 +66,7 @@ class CacheTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def ask(self, question="What is paging?", **kwargs):
-        request = main.QueryRequest(question=question, document_id=7, **kwargs)
+        request = main.QueryRequest(question=question, document_id=7, user_id=1, **kwargs)
         return asyncio.run(main.query_document(request))
 
     def test_repeated_question_is_free(self):
@@ -75,6 +76,7 @@ class CacheTests(unittest.TestCase):
         self.assertGreater(first.cost, 0)
         self.assertTrue(second.cached)
         self.assertEqual((second.tokens_used, second.cost), (0, 0))
+        main.budget.report.assert_awaited_once_with("question")
         for field in ("question", "answer", "citations", "relevant_nodes", "thinking"):
             self.assertEqual(getattr(second, field), getattr(first, field))
 

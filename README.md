@@ -64,12 +64,27 @@ Only the frontend, gateway and chat ports are open, and only on the computer run
 
 The key stays in `.env`, which Git ignores. It is not stored in the database or sent to the browser. After changing it, run `docker compose up -d` again.
 
+## Daily Limits
+
+Everyone's questions are paid with the OpenAI key in `.env`. Two values there limit what that can cost in a day:
+
+| Value | Limits | Without a value | On Render |
+|---|---|---|---|
+| `DAILY_QUESTIONS` | Questions each user can ask | No limit | 20 |
+| `DAILY_BUDGET` | Dollars for everyone together | No limit | 1 |
+
+- Every OpenAI call is checked first. Once a limit is reached, the chat says so and nothing more is spent. Calls already running finish, so the total can end slightly above the budget.
+- Repeated questions are answered from the cache. They are free and do not count.
+- Preparing a PDF is free unless it reaches Tier 4 or AI summaries are on. Those calls count towards the budget.
+- The limits start again at midnight UTC. They apply to the admin too.
+- The counts are in the database, so on Render's free plan they also start again when the app sleeps or restarts. Prepaid OpenAI credit with auto recharge off is the firm limit there.
+
 ## Accounts
 
 The app opens on a login screen where anyone can also sign up with a username, a password and a security question. To let in only people you invite, set `SIGNUP_CODE` in `.env`. Signing up then also asks for that code.
 
 - **Private by user.** Everyone sees only their own documents and chats.
-- **The first account is the admin.** Only it can see or change the settings everyone shares, such as the model. Everyone's questions use the OpenAI key in `.env`, so they spend its credit.
+- **The first account is the admin.** Only it can see or change the settings everyone shares, such as the model. Everyone's questions use the OpenAI key in `.env`, so they spend its credit, within the [daily limits](#daily-limits).
 - **Forgotten password.** "Forgot password?" asks the security question, sets a new password and logs out every other session. The app needs no email server for this.
 - **Settings → Account** changes the password or the security question. Both ask for the current password.
 
@@ -108,7 +123,7 @@ Visitors' browsers see both values, which is how Google's picker works. The rest
 2. Enter your OpenAI key when Render asks for it.
 3. When the deploy is done, open the address Render shows and sign up straight away, because the first account is the admin.
 
-Everyone who signs up spends your OpenAI credit, so set a monthly budget in your OpenAI account. To let in only people you invite, add a `SIGNUP_CODE` under **Environment**. With your own domain, also add `ALLOWED_ORIGINS`, such as `https://rag.example.com`.
+Everyone who signs up spends your OpenAI credit, within the [daily limits](#daily-limits). You can change those under **Environment**. To let in only people you invite, add a `SIGNUP_CODE` under **Environment**. With your own domain, also add `ALLOWED_ORIGINS`, such as `https://rag.example.com`.
 
 `render.yaml` uses Render's free plan, which sleeps after 15 minutes without visitors. Sleeping and restarting delete all accounts, chats and documents. To keep them, switch to the paid plan with a disk, as described in that file.
 
@@ -122,7 +137,7 @@ You need a Linux server with at least 2 GB of memory, [Docker](https://docs.dock
 2. In `.env`, add your OpenAI key and fill in the lines under "On a server".
 3. Run `docker compose up -d --build`, open `https://` followed by your domain, and sign up straight away, because the first account is the admin.
 
-Everyone who signs up spends your OpenAI credit, so set a `SIGNUP_CODE` and a monthly budget in your OpenAI account.
+Everyone who signs up spends your OpenAI credit, so set a `SIGNUP_CODE` and the [daily limits](#daily-limits).
 
 To update, run `git pull` and then `docker compose up -d --build`. All accounts, chats and documents are in `volumes/`. Back that folder up, or copy it to another server to move them there.
 
@@ -185,6 +200,6 @@ python -m unittest discover -s tests
 - **LLM dependency.** Answering queries requires a capable language model.
 - **Query latency.** Each uncached query needs at least two LLM calls, and more when backtracking.
 - **Fallback indexing speed.** Documents that reach Tier 4 index much more slowly.
-- **API cost.** Usage depends on OpenAI pricing, partly offset by caching.
+- **API cost.** Usage depends on OpenAI pricing, partly offset by caching. [Daily limits](#daily-limits) cap it.
 - **Context limits.** Sections that exceed `CONTEXT_MAX_TOKENS` are trimmed to the most relevant pages.
 - **Equations and figures.** Equations are plain text, not LaTeX, unless they come from Marker. Images are not analysed, only their captions.
