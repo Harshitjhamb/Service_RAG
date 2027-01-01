@@ -9,6 +9,7 @@ import json
 import os
 import sys
 import unittest
+from collections import Counter
 from unittest import mock
 
 import httpx
@@ -42,8 +43,8 @@ class CacheTests(unittest.TestCase):
         async def call_llm(prompt, *args, **kwargs):
             self.llm_calls += 1
             if "outline of a document" in prompt:
-                return json.dumps({"thinking": "t", "node_list": ["0000"]}), 10
-            return f"Answer {self.llm_calls}", 10
+                return json.dumps({"thinking": "t", "node_list": ["0000"]}), Counter(input=8, output=2)
+            return f"Answer {self.llm_calls}", Counter(input=8, output=2)
 
         real_client = httpx.AsyncClient
         transport = httpx.ASGITransport(app=self.cache.app)

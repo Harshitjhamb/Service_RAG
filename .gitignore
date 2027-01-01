@@ -69,6 +69,7 @@ volumes/settings/*
 
 # Uploaded files
 uploads/
+!volumes/uploads/
 
 # Cache
 .cache/

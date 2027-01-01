@@ -5,7 +5,10 @@ import json
 import os
 import sys
 import unittest
+from collections import Counter
 from unittest import mock
+
+import httpx
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -92,12 +95,12 @@ class IndexTests(unittest.TestCase):
 
 
 class QueryFlowTests(unittest.TestCase):
-    def ask(self, replies, question="How are pages mapped?", settings=None):
+    def ask(self, replies, question="How are pages mapped?", settings=None, tree=None):
         prompts = []
 
         async def call_llm(prompt, *args, **kwargs):
             prompts.append(prompt)
-            return replies[len(prompts) - 1], 100
+            return replies[len(prompts) - 1], Counter(input=90, output=10)
 
         async def value(result):
             return result
@@ -107,7 +110,7 @@ class QueryFlowTests(unittest.TestCase):
             main, call_llm=call_llm,
             get_api_key=lambda: value("sk-test"), get_model_config=lambda: value({"model": "gpt-4o"}),
             get_query_settings=lambda: value(settings or {}),
-            get_tree_from_storage=lambda i: value({"id": 7, "tree_data": make_tree()}),
+            get_tree_from_storage=lambda i: value({"id": 7, "tree_data": tree or make_tree()}),
         ):
             request = main.QueryRequest(question=question, document_id=1, use_cache=False)
             return asyncio.run(main.query_document(request)), prompts
@@ -124,6 +127,8 @@ class QueryFlowTests(unittest.TestCase):
         self.assertEqual(response.citations, [
             {"node_id": "0001", "section": "1.1 Paging", "start_page": 2, "end_page": 3}])
         self.assertEqual(response.tokens_used, 200)
+        # 180 input tokens at $2.50 and 20 output tokens at $10 per million
+        self.assertAlmostEqual(response.cost, 0.00065)
         self.assertEqual(response.thinking, "because")
 
     def test_backtracks_to_requested_sections(self):
@@ -160,6 +165,28 @@ class QueryFlowTests(unittest.TestCase):
     def test_unreadable_selection_falls_back_to_keywords(self):
         response, _ = self.ask(["sorry, no JSON here", "Ok."], question="hit time")
         self.assertEqual(response.relevant_nodes[0], "0004")
+
+    def test_section_saved_without_text_still_answers(self):
+        tree = [
+            {"title": "SUMMARY", "start_index": 1, "end_index": 1, "node_id": "0000", "text": pages(p1="CGPA: 8.1")},
+            {"title": "EDUCATION", "start_index": 1, "end_index": 0, "node_id": "0001", "text": ""},
+        ]
+        response, prompts = self.ask([self.pick("0001"), "8.1 (page 1)"], question="What is the grade?", tree=tree)
+        self.assertIn("CGPA: 8.1", prompts[1])
+        self.assertEqual(response.answer, "8.1 (page 1)")
+
+    def test_short_document_is_read_when_nothing_is_selected(self):
+        response, prompts = self.ask([self.pick(), "Frames."], question="Anything unusual?")
+        self.assertIn("Memory is divided into frames.", prompts[1])
+        self.assertEqual(response.answer, "Frames.")
+
+    def test_missing_api_key_says_what_to_do(self):
+        reply = httpx.Response(404, json={"detail": "No API key found"})
+        with mock.patch.object(httpx.AsyncClient, "get", mock.AsyncMock(return_value=reply)):
+            with self.assertRaises(main.HTTPException) as caught:
+                asyncio.run(main.get_api_key())
+        self.assertEqual(caught.exception.status_code, 400)
+        self.assertIn("Settings", caught.exception.detail)
 
 
 if __name__ == "__main__":

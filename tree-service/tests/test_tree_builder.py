@@ -16,6 +16,7 @@ import tree_builder  # noqa: E402
 import utils  # noqa: E402
 from pdf_layout import parse_pdf  # noqa: E402
 from toc_tiers import Heading, headings_from_fonts, rejection_reason  # noqa: E402
+from tree_enrichment import enrich_tree  # noqa: E402
 
 NODE_KEYS = {"title", "start_index", "end_index", "nodes", "node_id", "text", "summary"}
 BODY = ("The processor translates each virtual address into a physical address before the "
@@ -218,6 +219,24 @@ class TierTests(unittest.TestCase):
         with self.assertRaisesRegex(tree_builder.TreeBuildError, "no text layer"):
             build(writer.bytes(), api_key="sk-test")
 
+    def test_one_page_resume_needs_no_llm(self):
+        sections = ["SUMMARY", "EDUCATION", "TECHNICAL SKILLS", "PROJECTS", "ACHIEVEMENTS", "LEADERSHIP"]
+        w = Writer()
+        w.page([("Asha Rao", 24, True)] + [row for s in sections for row in [(s, 12, True)] + body(3)])
+        result = build(w.bytes())
+        self.assertEqual(result["tier"], "fonts")
+        self.assertEqual([n["title"] for n in flat(result["tree"])], ["Asha Rao"] + sections)
+        for node in flat(result["tree"]):
+            self.assertEqual((node["start_index"], node["end_index"]), (1, 1))
+            self.assertIn("EDUCATION", node["text"])
+
+    def test_sections_sharing_a_page_never_end_before_they_start(self):
+        # The LLM can claim that several sections all start at the top of one page.
+        items = [{"structure": str(i), "title": t, "physical_index": p, "appear_start": "yes"}
+                 for i, (t, p) in enumerate([("A", 1), ("B", 1), ("C", 1), ("D", 3)], 1)]
+        ranges = [(n["start_index"], n["end_index"]) for n in utils.post_processing(items, 4)]
+        self.assertEqual(ranges, [(1, 1), (1, 1), (1, 2), (3, 4)])
+
     def test_large_bookmark_is_subdivided_without_llm(self):
         toc = [[1, "Everything", 1], [1, "Middle", 7], [1, "End", 9]]
         config = {"max_page_num_each_node": 3, "max_token_num_each_node": 10}
@@ -321,6 +340,28 @@ class EnrichmentTests(unittest.TestCase):
         self.assertNotIn("<cross_references>", second["text"])
         self.assertTrue(first["summary"].startswith("Memory is divided into frames of equal size."))
         self.assertIn("Contains Figure 2.1.", second["summary"])
+
+    def test_repeated_notices_are_not_used_as_summaries(self):
+        notice = ("This material is published by Example University Press.", 8, False)
+        writer = Writer()
+        for part in range(1, 4):
+            writer.page([(f"Part {part}", 20, True), notice])
+            writer.page([(f"{part}.1 Topic", 14, True)] + body() + [notice])
+        toc = [[level, title, page] for part in range(1, 4)
+               for level, title, page in ((1, f"Part {part}", 2 * part - 1), (2, f"{part}.1 Topic", 2 * part))]
+        nodes = flat(build(writer.bytes(toc))["tree"])
+        self.assertEqual(nodes[0]["summary"], "Covers 1.1 Topic.")
+        self.assertFalse([n["title"] for n in nodes if "University Press" in n["summary"]])
+        self.assertIn("University Press", nodes[0]["text"])  # the text itself is untouched
+
+    def test_summary_follows_a_title_that_shares_its_line(self):
+        page = ("Traffic Planner | Live Demo Python\nTrained three models to predict how long roads stay closed.\n"
+                "PrintShop | Live Demo React\nBuilt a campus printing application with local file uploads.")
+        nodes = [{"title": t, "start_index": 1, "end_index": 1, "text": page, "node_id": str(i)}
+                 for i, t in enumerate(["Traffic Planner", "PrintShop"])]
+        enrich_tree(nodes, [page])
+        self.assertIn("Trained three models", nodes[0]["summary"])
+        self.assertIn("campus printing", nodes[1]["summary"])
 
     def test_failed_ai_summary_keeps_the_extractive_one(self):
         active = peak = 0

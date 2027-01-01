@@ -23,6 +23,7 @@ logger = logging.getLogger(__name__)
 
 MAX_TITLE_LENGTH = 160
 
+SHORT_DOCUMENT_PAGES = 5
 NUMBER_WORDS = (
     "one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
     "fifteen sixteen seventeen eighteen nineteen twenty"
@@ -98,7 +99,7 @@ def rejection_reason(headings: List[Heading], num_pages: int) -> Optional[str]:
         return "titles are page labels"
     if Counter(h.title for h in headings).most_common(1)[0][1] > max(3, 0.5 * len(headings)):
         return "one title repeats"
-    if len(headings) > 8 * num_pages:
+    if len(headings) > (30 if num_pages <= SHORT_DOCUMENT_PAGES else 8) * num_pages:
         return "too many headings per page"
     if num_pages >= 10 and headings[-1].page < num_pages / 2:
         return "headings stop before the middle of the document"
@@ -304,7 +305,7 @@ def headings_from_fonts(doc: ParsedDocument) -> List[Heading]:
     found: List[Tuple[Heading, Style]] = []
     for page in doc.pages:
         if page.number not in contents:
-            found.extend(_styled_headings(page, doc.body_size))
+            found.extend(_styled_headings(page, doc.body_size, len(doc.pages) <= SHORT_DOCUMENT_PAGES))
 
     found = _drop_front_matter(found, len(doc.pages))
     found = _drop_noisy_styles(found, len(doc.pages))
@@ -331,7 +332,7 @@ def _looks_like_title(text: str) -> bool:
     return not first_letter.islower() and text[-1] not in ".,;:=" and "@" not in text
 
 
-def _styled_headings(page: Page, body: float) -> List[Tuple[Heading, Style]]:
+def _styled_headings(page: Page, body: float, short: bool) -> List[Tuple[Heading, Style]]:
     lines = [l for l in page.lines if not (l.furniture or l.in_table or l.is_math)]
     result: List[Tuple[Heading, Style]] = []
     last: Optional[Line] = None     # last line merged into result[-1]
@@ -366,9 +367,10 @@ def _styled_headings(page: Page, body: float) -> List[Tuple[Heading, Style]]:
                 last, merged = line, merged + 1
                 continue
 
-        # Standalone: not a bold or enlarged line inside a running paragraph.
+        # Standalone: not a bold or enlarged line inside a running paragraph. Short documents
+        # are often set too tightly to tell, and there such a line is nearly always a heading.
         in_paragraph = (
-            before is not None and before.block == line.block
+            not short and before is not None and before.block == line.block
             and line.bbox[1] - before.bbox[3] < 0.5 * line.size
             and not _is_heading_style(before, body)
         )
@@ -403,6 +405,8 @@ def _drop_front_matter(found, num_pages: int):
 
 def _drop_noisy_styles(found, num_pages: int):
     """Keep the most prominent styles until the total stops looking like headings."""
+    if num_pages <= SHORT_DOCUMENT_PAGES:
+        return found  # a resume or a form has many real headings per page
     counts = Counter(style for _, style in found)
     keep, total = set(), 0
     for style in sorted(counts, reverse=True):
