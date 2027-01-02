@@ -7,12 +7,14 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from typing import Optional, Dict, Any
+import asyncio
 import httpx
 import logging
 import os
 import tempfile
 
 import budget
+from pdf_layout import release_memory
 from tree_builder import TreeBuildError, build_tree
 
 # Setup logging
@@ -282,6 +284,7 @@ async def generate_tree(request: TreeGenerationRequest):
         raise HTTPException(status_code=500, detail=f"Tree generation failed: {str(e)}")
     finally:
         pdf_file.close()
+        await asyncio.to_thread(release_memory)
 
 
 @app.get("/trees/{tree_id}")

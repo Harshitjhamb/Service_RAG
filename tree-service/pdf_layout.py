@@ -14,10 +14,12 @@ figures are represented by their captions. Marker Markdown (see ``toc_tiers``) i
 route for documents that need real LaTeX.
 """
 
+import ctypes
 import logging
 import multiprocessing
 import os
 import re
+import sys
 import threading
 from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
@@ -135,6 +137,14 @@ class _RawLine:
 def _open_pdf(pdf: PDF) -> pymupdf.Document:
     source = {"filename": pdf} if isinstance(pdf, str) else {"stream": pdf}
     return pymupdf.open(**source, filetype="pdf")
+
+
+def release_memory() -> None:
+    """Gives back what MuPDF and the C library keep for the next PDF. On a small server, other services need it."""
+    with _MUPDF_LOCK:
+        pymupdf.TOOLS.store_shrink(100)
+    if sys.platform == "linux":
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
 
 
 def parse_pdf(pdf: PDF) -> ParsedDocument:

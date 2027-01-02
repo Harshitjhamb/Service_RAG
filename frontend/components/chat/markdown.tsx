@@ -1,6 +1,6 @@
 'use client'
 
-import { isValidElement, memo } from 'react'
+import { createContext, isValidElement, memo, useContext } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter'
@@ -8,7 +8,69 @@ import { oneDark } from 'react-syntax-highlighter/dist/esm/styles/prism'
 import { cn } from '@/lib/utils'
 import { CopyButton } from './copy-button'
 
+interface OpenPagesValue {
+  pages: number // in the document
+  open: (start: number, end: number) => void
+}
+
+/** Without it, the pages an answer names are plain text */
+export const OpenPages = createContext<OpenPagesValue | null>(null)
+
+const PAGES = /\bpages? (\d+)(?: ?(?:-|–|to) ?(\d+))?/gi // "page 7" and "pages 7-9"
+const PAGES_LINK = /^#pages-(\d+)-(\d+)$/
+
+interface TextNode {
+  type: string
+  value?: string
+  url?: string
+  children?: TextNode[]
+}
+
+/** Turns the pages an answer names into links */
+function linkPages() {
+  const visit = (node: TextNode) => {
+    if (node.type === 'link') return
+    node.children = node.children?.flatMap((child) => {
+      visit(child)
+      if (child.type !== 'text' || !child.value) return [child]
+      const parts: TextNode[] = []
+      let end = 0
+      for (const match of Array.from(child.value.matchAll(PAGES))) {
+        const url = `#pages-${match[1]}-${match[2] ?? match[1]}`
+        parts.push({ type: 'text', value: child.value.slice(end, match.index) })
+        parts.push({ type: 'link', url, children: [{ type: 'text', value: match[0] }] })
+        end = match.index! + match[0].length
+      }
+      return [...parts, { type: 'text', value: child.value.slice(end) }]
+    })
+  }
+  return visit
+}
+
+function Link({ href, children }: { href?: string; children?: React.ReactNode }) {
+  const book = useContext(OpenPages)
+  const match = PAGES_LINK.exec(href ?? '')
+  if (!match) return <a href={href}>{children}</a>
+  const [start, end] = [Number(match[1]), Number(match[2])]
+  if (!book || start < 1 || start > book.pages) return <>{children}</>
+  return (
+    // Not a button, which could not share a line break with the text around it
+    <a
+      href={href}
+      title="Open in the document"
+      onClick={(event) => {
+        event.preventDefault()
+        book.open(start, end)
+      }}
+      className="rounded-sm underline decoration-highlight-edge decoration-2 underline-offset-4 transition-colors hover:bg-highlight/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      {children}
+    </a>
+  )
+}
+
 const components: Components = {
+  a: ({ href, children }) => <Link href={href}>{children}</Link>,
   // A code block is a <pre> that holds one <code className="language-...">
   pre({ children }) {
     if (!isValidElement<{ className?: string; children?: React.ReactNode }>(children)) return <pre>{children}</pre>
@@ -55,7 +117,7 @@ export const Markdown = memo(function Markdown({ children, isWriting }: { childr
         isWriting && 'is-writing',
       )}
     >
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>{children}</ReactMarkdown>
+      <ReactMarkdown remarkPlugins={[remarkGfm, linkPages]} components={components}>{children}</ReactMarkdown>
     </div>
   )
 })

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import * as DialogPrimitive from '@radix-ui/react-dialog'
-import { ChevronRight, Loader2, MessageSquare, X } from 'lucide-react'
+import { BookOpen, ChevronRight, Loader2, MessageSquare, X } from 'lucide-react'
 import { BookIcon } from '@/components/book-cover'
 import { PageStrip } from '@/components/page-strip'
 import { Button } from '@/components/ui/button'
@@ -18,18 +18,24 @@ interface ContentsSheetProps {
   outline: Outline
   shownSection?: string | null // opens at this section
   onAsk: (title: string) => void // called once the sheet has closed
+  onRead?: (section: Section) => void // called once the sheet has closed
 }
 
 /** The table of contents of a document, beside the page */
-export function ContentsSheet({ open, onOpenChange, document: doc, outline, shownSection, onAsk }: ContentsSheetProps) {
+export function ContentsSheet({ open, onOpenChange, document: doc, outline, shownSection, onAsk, onRead }: ContentsSheetProps) {
   const openerRef = useRef<Element | null>(null)
-  const askedRef = useRef<string | null>(null)
+  const nextRef = useRef<(() => void) | null>(null) // what to do once it has closed
 
   const handleClosed = (event: Event) => {
     event.preventDefault()
-    if (askedRef.current) onAsk(askedRef.current)
+    if (nextRef.current) nextRef.current()
     else if (openerRef.current instanceof HTMLElement) openerRef.current.focus()
-    askedRef.current = null
+    nextRef.current = null
+  }
+
+  const closeAnd = (next: () => void) => {
+    nextRef.current = next
+    onOpenChange(false)
   }
 
   return (
@@ -58,10 +64,8 @@ export function ContentsSheet({ open, onOpenChange, document: doc, outline, show
               pages={doc.page_count ?? 0}
               sections={outline.sections}
               shownSection={shownSection}
-              onAsk={(title) => {
-                askedRef.current = title
-                onOpenChange(false)
-              }}
+              onAsk={(title) => closeAnd(() => onAsk(title))}
+              onRead={onRead && ((section) => closeAnd(() => onRead(section)))}
             />
           ) : outline.error ? (
             <div role="alert" className="m-auto space-y-3 p-6 text-center text-sm">
@@ -82,10 +86,11 @@ interface ContentsProps {
   sections: Section[]
   shownSection?: string | null
   onAsk: (title: string) => void
+  onRead?: (section: Section) => void
 }
 
 /** Mounted each time the sheet opens, so it starts at the section to show */
-function Contents({ pages, sections, shownSection, onAsk }: ContentsProps) {
+function Contents({ pages, sections, shownSection, onAsk, onRead }: ContentsProps) {
   const path = shownSection ? findSection(sections, shownSection) : []
   const [selected, setSelected] = useState<Section | undefined>(path[path.length - 1])
   const [hovered, setHovered] = useState<Section | null>(null)
@@ -142,10 +147,18 @@ function Contents({ pages, sections, shownSection, onAsk }: ContentsProps) {
                   {section.summary && (
                     <p className="mb-3 font-serif text-sm leading-relaxed text-muted-foreground">{section.summary}</p>
                   )}
-                  <Button size="sm" variant="outline" className="h-8" onClick={() => onAsk(section.title)}>
-                    <MessageSquare size={14} className="mr-2" />
-                    Ask about this section
-                  </Button>
+                  <div className="flex flex-wrap gap-2">
+                    {onRead && (
+                      <Button size="sm" variant="outline" className="h-8" onClick={() => onRead(section)}>
+                        <BookOpen size={14} className="mr-2" />
+                        Read this section
+                      </Button>
+                    )}
+                    <Button size="sm" variant="outline" className="h-8" onClick={() => onAsk(section.title)}>
+                      <MessageSquare size={14} className="mr-2" />
+                      Ask about this section
+                    </Button>
+                  </div>
                 </div>
               )}
             </div>

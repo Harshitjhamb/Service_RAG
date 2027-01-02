@@ -12,7 +12,8 @@ A production-ready, reasoning-based Retrieval-Augmented Generation (RAG) system 
 - **Hybrid lookup** combining tree navigation with exact keyword search.
 - **User accounts** that keep everyone's documents and chats private.
 - **Saved chats** in the sidebar, which you can search, reopen and delete after logging in again.
-- **Sources** with every answer: the sections and pages it is based on, marked on a strip that stands for the whole document. Click one to see it in the table of contents.
+- **Sources** with every answer: the sections and pages it is based on, marked on a strip that stands for the whole document.
+- **Page reader**: click a source to open the PDF at that page, beside the answer, with the closest lines marked. You can turn, zoom and drag through the pages. Finding the lines compares words, so it costs nothing.
 - **Google Drive**: pick PDFs from your Drive as well as from your computer, once it is set up.
 - **Dark mode**, with a light mode you can switch to. Your browser remembers the choice.
 
@@ -47,7 +48,7 @@ The system has nine services, each with a single responsibility: a frontend, an 
 |---|---|---|---|
 | Frontend | 3000 | User interface with live updates | Next.js 14, React |
 | API Gateway | 8000 | Request routing and orchestration | FastAPI, async Python |
-| Document | 8001 | PDF upload, text extraction, page mapping | FastAPI, PyMuPDF |
+| Document | 8001 | PDF upload, text extraction, page images, finding the lines behind an answer | FastAPI, PyMuPDF |
 | Tree | 8002 | Tree generation and TOC detection | FastAPI, PyMuPDF, OpenAI API |
 | Query | 8003 | Two-stage retrieval and answer generation | FastAPI, OpenAI, tiktoken |
 | Chat | 8004 | Real-time streaming over WebSocket | FastAPI, Socket.IO |
@@ -182,7 +183,7 @@ Optional Query Service environment variables:
 
 ## Tests
 
-With a service's requirements installed, run this from `api-gateway/`, `chat-service/`, `query-service/`, `settings-service/`, `storage-service/` or `tree-service/`. The gateway's tests also need the settings and storage services' requirements, and the storage tests need `httpx`.
+With a service's requirements installed, run this from `api-gateway/`, `chat-service/`, `document-service/`, `query-service/`, `settings-service/`, `storage-service/` or `tree-service/`. The gateway's tests also need the settings and storage services' requirements, and the storage tests need `httpx`.
 
 ```
 python -m unittest discover -s tests

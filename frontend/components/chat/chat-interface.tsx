@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useRef, useEffect } from 'react'
+import { flushSync } from 'react-dom'
 import { Button } from '@/components/ui/button'
 import {
   Select,
@@ -15,6 +16,7 @@ import { PageStrip } from '@/components/page-strip'
 import { Markdown } from './markdown'
 import { ChatMessage, type Message } from './message'
 import { NewChat, NoDocuments } from './new-chat'
+import { PageReader, type Reading } from './page-reader'
 import { ArrowUp, BookOpen, Loader2 } from 'lucide-react'
 import { findSection, useOutline } from '@/hooks/use-outline'
 import { cn, parseUtc, truncate, withoutPdf } from '@/lib/utils'
@@ -72,7 +74,9 @@ export function ChatInterface({
   const [streamedNodes, setStreamedNodes] = useState<string[]>([])
   const [streamedAnswer, setStreamedAnswer] = useState<string>('')
   const [isContentsOpen, setIsContentsOpen] = useState(false)
-  const [shownSection, setShownSection] = useState<string | null>(null) // opened from a source
+  const [shownSection, setShownSection] = useState<string | null>(null) // the contents open at this one
+  const [reading, setReading] = useState<Reading | null>(null) // the pages open beside the chat
+  const readFromRef = useRef<HTMLElement | null>(null) // what opened them
   const outline = useOutline(selectedDocId ? parseInt(selectedDocId) : null)
 
   // A ref, because answers can arrive for a chat that was open before this one
@@ -305,8 +309,10 @@ export function ChatInterface({
   }
 
   const chooseDocument = (docId: string) => {
-    if (conversationRef.current === null) setSelectedDocId(docId)
-    else if (docId !== selectedDocId) onOtherDocument(docId)
+    if (conversationRef.current === null) {
+      setSelectedDocId(docId)
+      setReading(null)
+    } else if (docId !== selectedDocId) onOtherDocument(docId)
   }
 
   const openContents = (sectionId: string | null = null) => {
@@ -314,7 +320,21 @@ export function ChatInterface({
     setIsContentsOpen(true)
   }
 
+  const read = (next: Reading) => {
+    if (!reading && document.activeElement instanceof HTMLElement) readFromRef.current = document.activeElement
+    setReading(next)
+  }
+
+  // Right away, because the chat cannot get the focus while it is hidden behind the pages
+  const hideReader = () => flushSync(() => setReading(null))
+
+  const closeReader = () => {
+    hideReader()
+    readFromRef.current?.focus({ preventScroll: true })
+  }
+
   const askAbout = (title: string) => {
+    hideReader()
     setInput(`About "${title}": `)
     inputRef.current?.focus()
   }
@@ -325,103 +345,114 @@ export function ChatInterface({
   const isNewChat = messages.length === 0 && !isLoading && !loadingChat && !loadingDocs
 
   return (
-    <div className="flex h-full flex-col">
-      <header className="flex h-16 shrink-0 items-center gap-2 border-b px-4 md:px-6">
-        {documents.length > 0 ? (
-          <Select value={selectedDocId} onValueChange={chooseDocument}>
-            <SelectTrigger
-              className="-ml-2 w-auto min-w-0 max-w-lg gap-2 border-transparent bg-transparent px-2 font-medium hover:bg-accent"
-              aria-label="Document to ask about"
-            >
-              <SelectValue placeholder="Choose a document" />
-            </SelectTrigger>
-            <SelectContent>
-              {documents.map((doc) => (
-                <SelectItem key={doc.id} value={doc.id.toString()}>
-                  <span className="flex min-w-0 items-center gap-2.5">
-                    <BookIcon documentId={doc.id} />
-                    <span className="truncate">{withoutPdf(doc.filename)}</span>
-                  </span>
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        ) : (
-          <h1 className="text-base font-semibold">Chat</h1>
-        )}
-        <ConnectionStatus status={connectionStatus.status} />
-        {selectedDoc && (
-          <Button variant="ghost" size="sm" className="shrink-0 text-muted-foreground" aria-label="Contents" title="Contents" onClick={() => openContents()}>
-            <BookOpen size={16} className="md:mr-2" />
-            <span className="max-md:hidden">Contents</span>
-          </Button>
-        )}
-      </header>
-
-      <div ref={scrollRef} className="flex-1 overflow-y-auto scrollbar-thin" onScroll={handleScroll}>
-        {isNewChat && documents.length === 0 && <NoDocuments onNavigateToDocuments={onNavigateToDocuments} />}
-        {isNewChat && selectedDoc && (
-          <NewChat
-            document={selectedDoc}
-            canAsk={canAsk}
-            onAsk={ask}
-          />
-        )}
-        {!isNewChat && (
-          <div className="mx-auto max-w-2xl px-4 py-10 md:px-6">
-            {loadingChat && <p className="text-sm text-muted-foreground">Loading chat...</p>}
-            {messages.map((message) => (
-              <ChatMessage
-                key={message.id}
-                message={message}
-                pages={pages}
-                onOpenSection={selectedDoc && openContents}
-              />
-            ))}
-            {isLoading && (
-              <AnswerInProgress
-                pages={pages}
-                sections={streamedNodes.flatMap((id) => findSection(outline.sections ?? [], id).slice(-1))}
-                sectionCount={streamedNodes.length}
-                thinking={streamedThinking}
-                answer={streamedAnswer}
-              />
-            )}
-          </div>
-        )}
-      </div>
-
-      <div className="shrink-0 px-4 pb-4 md:px-6">
-        <div className="mx-auto max-w-2xl">
-          <div className="flex items-end gap-2 rounded-xl border border-input bg-card p-2 shadow-sm transition-shadow focus-within:border-ring focus-within:shadow-md focus-within:ring-1 focus-within:ring-ring">
-            <textarea
-              ref={inputRef}
-              rows={1}
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={handleKeyDown}
-              aria-label="Your question"
-              placeholder={selectedDocId ? 'Ask about this document' : 'Choose a document first'}
-              disabled={!selectedDocId || loadingChat}
-              className="flex-1 resize-none border-0 bg-transparent px-2 py-1.5 leading-6 placeholder:text-muted-foreground focus:outline-none focus:ring-0 disabled:cursor-not-allowed scrollbar-thin"
-            />
-            <Button
-              size="icon"
-              className="h-9 w-9 shrink-0"
-              aria-label="Send"
-              title="Send"
-              disabled={!input.trim() || !canAsk}
-              onClick={() => ask(input)}
-            >
-              {isLoading ? <Loader2 size={18} className="animate-spin" /> : <ArrowUp size={18} />}
+    <div className="flex h-full">
+      <div className={cn('flex min-w-0 flex-1 flex-col', reading && 'max-sm:invisible')}>
+        <header className="flex h-16 shrink-0 items-center gap-2 border-b px-4 md:px-6">
+          {documents.length > 0 ? (
+            <Select value={selectedDocId} onValueChange={chooseDocument}>
+              <SelectTrigger
+                className="-ml-2 w-auto min-w-0 max-w-lg gap-2 border-transparent bg-transparent px-2 font-medium hover:bg-accent"
+                aria-label="Document to ask about"
+              >
+                <SelectValue placeholder="Choose a document" />
+              </SelectTrigger>
+              <SelectContent>
+                {documents.map((doc) => (
+                  <SelectItem key={doc.id} value={doc.id.toString()}>
+                    <span className="flex min-w-0 items-center gap-2.5">
+                      <BookIcon documentId={doc.id} />
+                      <span className="truncate">{withoutPdf(doc.filename)}</span>
+                    </span>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ) : (
+            <h1 className="text-base font-semibold">Chat</h1>
+          )}
+          <ConnectionStatus status={connectionStatus.status} />
+          {selectedDoc && (
+            <Button variant="ghost" size="sm" className="shrink-0 text-muted-foreground" aria-label="Contents" title="Contents" onClick={() => openContents()}>
+              <BookOpen size={16} className="md:mr-2" />
+              <span className="max-md:hidden">Contents</span>
             </Button>
+          )}
+        </header>
+
+        <div ref={scrollRef} className="flex-1 overflow-y-auto scrollbar-thin" onScroll={handleScroll}>
+          {isNewChat && documents.length === 0 && <NoDocuments onNavigateToDocuments={onNavigateToDocuments} />}
+          {isNewChat && selectedDoc && (
+            <NewChat
+              document={selectedDoc}
+              canAsk={canAsk}
+              onAsk={ask}
+            />
+          )}
+          {!isNewChat && (
+            <div className="mx-auto max-w-2xl px-4 py-10 md:px-6">
+              {loadingChat && <p className="text-sm text-muted-foreground">Loading chat...</p>}
+              {messages.map((message) => (
+                <ChatMessage
+                  key={message.id}
+                  message={message}
+                  pages={pages}
+                  onRead={selectedDoc && read}
+                />
+              ))}
+              {isLoading && (
+                <AnswerInProgress
+                  pages={pages}
+                  sections={streamedNodes.flatMap((id) => findSection(outline.sections ?? [], id).slice(-1))}
+                  sectionCount={streamedNodes.length}
+                  thinking={streamedThinking}
+                  answer={streamedAnswer}
+                />
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="shrink-0 px-4 pb-4 md:px-6">
+          <div className="mx-auto max-w-2xl">
+            <div className="flex items-end gap-2 rounded-xl border border-input bg-card p-2 shadow-sm transition-shadow focus-within:border-ring focus-within:shadow-md focus-within:ring-1 focus-within:ring-ring">
+              <textarea
+                ref={inputRef}
+                rows={1}
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={handleKeyDown}
+                aria-label="Your question"
+                placeholder={selectedDocId ? 'Ask about this document' : 'Choose a document first'}
+                disabled={!selectedDocId || loadingChat}
+                className="flex-1 resize-none border-0 bg-transparent px-2 py-1.5 leading-6 placeholder:text-muted-foreground focus:outline-none focus:ring-0 disabled:cursor-not-allowed scrollbar-thin"
+              />
+              <Button
+                size="icon"
+                className="h-9 w-9 shrink-0"
+                aria-label="Send"
+                title="Send"
+                disabled={!input.trim() || !canAsk}
+                onClick={() => ask(input)}
+              >
+                {isLoading ? <Loader2 size={18} className="animate-spin" /> : <ArrowUp size={18} />}
+              </Button>
+            </div>
+            <p className="mt-2 text-center text-xs text-muted-foreground max-md:hidden">
+              Enter to send, Shift+Enter for a new line
+            </p>
           </div>
-          <p className="mt-2 text-center text-xs text-muted-foreground max-md:hidden">
-            Enter to send, Shift+Enter for a new line
-          </p>
         </div>
       </div>
 
+      {selectedDoc && reading && (
+        <PageReader
+          document={selectedDoc}
+          reading={reading}
+          sections={outline.sections ?? []}
+          onShowContents={(sectionId) => openContents(sectionId ?? null)}
+          onClose={closeReader}
+        />
+      )}
       {selectedDoc && (
         <ContentsSheet
           open={isContentsOpen}
@@ -430,6 +461,7 @@ export function ChatInterface({
           outline={outline}
           shownSection={shownSection}
           onAsk={askAbout}
+          onRead={({ id, start, end }) => read({ start, end, ranges: [{ id, start, end }] })}
         />
       )}
     </div>

@@ -1,7 +1,8 @@
-from fastapi import FastAPI, UploadFile, File, HTTPException
+from fastapi import FastAPI, UploadFile, File, HTTPException, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
-from typing import Optional
+from contextlib import contextmanager
+from typing import Any, Callable, Iterator, Optional
 import asyncio
 import pymupdf
 import httpx
@@ -9,6 +10,8 @@ import os
 import shutil
 import threading
 import uuid
+
+from pages import find_passages, release_memory, render_page
 
 app = FastAPI(title="Document Service", version="1.0.0")
 
@@ -27,14 +30,23 @@ os.makedirs(UPLOAD_DIR, exist_ok=True)
 # MuPDF is not thread-safe, and extraction runs in worker threads
 _mupdf_lock = threading.Lock()
 
+@contextmanager
+def open_pdf(file_path: str) -> Iterator[pymupdf.Document]:
+    with _mupdf_lock:
+        try:
+            with pymupdf.open(file_path, filetype="pdf") as doc:
+                yield doc
+        finally:
+            release_memory()
+
 def extract_page_texts(file_path: str) -> list[str]:
     """Extract the plain text of every page"""
-    with _mupdf_lock, pymupdf.open(file_path, filetype="pdf") as doc:
+    with open_pdf(file_path) as doc:
         return [page.get_text() for page in doc]
 
 def extract_single_page(file_path: str, page_num: int) -> Optional[str]:
     """Extract one page (1-based), or None if it does not exist"""
-    with _mupdf_lock, pymupdf.open(file_path, filetype="pdf") as doc:
+    with open_pdf(file_path) as doc:
         return doc[page_num - 1].get_text() if 1 <= page_num <= len(doc) else None
 
 class ProcessedDocument(BaseModel):
@@ -43,6 +55,11 @@ class ProcessedDocument(BaseModel):
     total_chars: int
     estimated_tokens: int
     pages: list[dict]
+
+class PassageSearch(BaseModel):
+    text: str
+    start: int
+    end: int
 
 @app.get("/")
 async def root():
@@ -115,59 +132,74 @@ async def upload_document(owner_id: int, file: UploadFile = File(...)):
             os.remove(file_path)
         raise HTTPException(status_code=500, detail=f"Error processing PDF: {str(e)}")
 
+async def find_pdf(doc_id: int) -> dict:
+    """The stored details of a document, once its file is known to exist"""
+    async with httpx.AsyncClient() as client:
+        response = await client.get(f"{STORAGE_SERVICE_URL}/documents/{doc_id}")
+
+    if response.status_code != 200:
+        raise HTTPException(status_code=404, detail="Document not found")
+
+    doc_data = response.json()
+    if not os.path.exists(doc_data["file_path"]):
+        raise HTTPException(status_code=404, detail="PDF file not found")
+    return doc_data
+
 @app.get("/documents/{doc_id}/extract")
 async def extract_document_text(doc_id: int):
     """Extract full text from document"""
-    async with httpx.AsyncClient() as client:
-        # Get document from storage
-        response = await client.get(f"{STORAGE_SERVICE_URL}/documents/{doc_id}")
+    doc_data = await find_pdf(doc_id)
+    texts = await asyncio.to_thread(extract_page_texts, doc_data["file_path"])
+    pages = [
+        {"page_number": i + 1, "text": text, "char_count": len(text)}
+        for i, text in enumerate(texts)
+    ]
 
-        if response.status_code != 200:
-            raise HTTPException(status_code=404, detail="Document not found")
-
-        doc_data = response.json()
-        file_path = doc_data["file_path"]
-
-        if not os.path.exists(file_path):
-            raise HTTPException(status_code=404, detail="PDF file not found")
-
-        # Extract text
-        texts = await asyncio.to_thread(extract_page_texts, file_path)
-        pages = [
-            {"page_number": i + 1, "text": text, "char_count": len(text)}
-            for i, text in enumerate(texts)
-        ]
-
-        return {
-            "doc_id": doc_id,
-            "filename": doc_data["filename"],
-            "page_count": len(pages),
-            "pages": pages
-        }
+    return {
+        "doc_id": doc_id,
+        "filename": doc_data["filename"],
+        "page_count": len(pages),
+        "pages": pages
+    }
 
 @app.get("/documents/{doc_id}/pages/{page_num}")
 async def get_page_text(doc_id: int, page_num: int):
     """Get text from specific page"""
-    async with httpx.AsyncClient() as client:
-        response = await client.get(f"{STORAGE_SERVICE_URL}/documents/{doc_id}")
+    doc_data = await find_pdf(doc_id)
+    text = await asyncio.to_thread(extract_single_page, doc_data["file_path"], page_num)
 
-        if response.status_code != 200:
-            raise HTTPException(status_code=404, detail="Document not found")
+    if text is None:
+        raise HTTPException(status_code=400, detail="Invalid page number")
 
-        doc_data = response.json()
-        file_path = doc_data["file_path"]
+    return {
+        "doc_id": doc_id,
+        "page_number": page_num,
+        "text": text,
+        "char_count": len(text)
+    }
 
-        if not os.path.exists(file_path):
-            raise HTTPException(status_code=404, detail="PDF file not found")
+async def read_pdf(doc_id: int, read: Callable[[pymupdf.Document], Any]) -> Any:
+    """Opens the PDF of a document in a thread, and returns what read() makes of it"""
+    def run(file_path: str) -> Any:
+        with open_pdf(file_path) as doc:
+            return read(doc)
 
-        text = await asyncio.to_thread(extract_single_page, file_path, page_num)
+    file_path = (await find_pdf(doc_id))["file_path"]
+    try:
+        return await asyncio.to_thread(run, file_path)
+    except (pymupdf.FileDataError, pymupdf.mupdf.FzErrorBase):
+        # Not a 500, which the gateway would take for an outage of this service
+        raise HTTPException(status_code=422, detail="This part of the PDF is damaged")
 
-        if text is None:
-            raise HTTPException(status_code=400, detail="Invalid page number")
+@app.get("/documents/{doc_id}/pages/{page_num}/image")
+async def get_page_image(doc_id: int, page_num: int, width: int = Query(1200, ge=100)):
+    """A page as it looks in the PDF"""
+    image = await read_pdf(doc_id, lambda pdf: render_page(pdf, page_num, width) if 1 <= page_num <= len(pdf) else None)
+    if image is None:
+        raise HTTPException(status_code=404, detail="This document has no such page")
+    return Response(image, media_type="image/jpeg")
 
-        return {
-            "doc_id": doc_id,
-            "page_number": page_num,
-            "text": text,
-            "char_count": len(text)
-        }
+@app.post("/documents/{doc_id}/passages")
+async def get_passages(doc_id: int, search: PassageSearch):
+    """The lines on these pages that are closest to a text, such as an answer"""
+    return {"passages": await read_pdf(doc_id, lambda pdf: find_passages(pdf, search.text, search.start, search.end))}
